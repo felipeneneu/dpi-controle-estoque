@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GraficaOS — Imposição de Pranchetas</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="app-header">
+            <div class="logo-area">
+                <img src="icons/logo.svg" alt="Logo" class="app-logo">
+                <div class="title-wrap">
+                    <h1>GraficaOS</h1>
+                    <span class="subtitle">Imposição de Pranchetas</span>
+                </div>
+            </div>
+            <div id="doc-badge" class="doc-badge badge-warning">
+                <span class="badge-dot"></span>
+                <span id="doc-status-text">Detectando...</span>
+            </div>
+        </header>
+
+        <!-- Main Form -->
+        <main class="form-content">
+            <!-- 1. Chapa -->
+            <section class="card-section">
+                <div class="section-title">
+                    <span class="step-num">1</span>
+                    <h2>Tamanho da Chapa</h2>
+                </div>
+
+                <div class="form-group">
+                    <label for="sheet-preset">Predefinição de Máquina</label>
+                    <select id="sheet-preset" class="input-select">
+                        <option value="330x480" selected>330 × 480 mm (Konica Minolta)</option>
+                        <option value="320x450">320 × 450 mm (SRA3 Padrão)</option>
+                        <option value="310x470">310 × 470 mm (Área Útil Konica)</option>
+                        <option value="custom">Personalizado...</option>
+                    </select>
+                </div>
+
+                <div class="grid-2col">
+                    <div class="form-group">
+                        <label for="sheet-w">Largura (mm)</label>
+                        <input type="number" id="sheet-w" value="330" min="50" max="3000" step="1" class="input-text">
+                    </div>
+                    <div class="form-group">
+                        <label for="sheet-h">Altura (mm)</label>
+                        <input type="number" id="sheet-h" value="480" min="50" max="3000" step="1" class="input-text">
+                    </div>
+                </div>
+
+                <details class="margin-details">
+                    <summary>Margens / Pinça de Máquina</summary>
+                    <div class="grid-4col margin-inputs">
+                        <div class="form-group">
+                            <label for="m-top">Sup.</label>
+                            <input type="number" id="m-top" value="10" min="0" max="100" step="0.5" class="input-text">
+                        </div>
+                        <div class="form-group">
+                            <label for="m-bottom">Inf.</label>
+                            <input type="number" id="m-bottom" value="10" min="0" max="100" step="0.5" class="input-text">
+                        </div>
+                        <div class="form-group">
+                            <label for="m-left">Esq.</label>
+                            <input type="number" id="m-left" value="10" min="0" max="100" step="0.5" class="input-text">
+                        </div>
+                        <div class="form-group">
+                            <label for="m-right">Dir.</label>
+                            <input type="number" id="m-right" value="10" min="0" max="100" step="0.5" class="input-text">
+                        </div>
+                    </div>
+                </details>
+            </section>
+
+            <!-- 2. Grade de Imposição (CorelDRAW Style) -->
+            <section class="card-section">
+                <div class="section-title">
+                    <span class="step-num">2</span>
+                    <h2>Grade de Imposição</h2>
+                </div>
+
+                <div class="radio-row">
+                    <label class="radio-label">
+                        <input type="radio" name="grid-mode" value="auto" checked>
+                        <span>Automático (Melhor Ajuste)</span>
+                    </label>
+                    <label class="radio-label">
+                        <input type="radio" name="grid-mode" value="manual">
+                        <span>Manual (H × V)</span>
+                    </label>
+                </div>
+
+                <div class="grid-2col" id="manual-grid-wrap" style="display: none;">
+                    <div class="form-group">
+                        <label for="grid-cols">Páginas Horizontais (H)</label>
+                        <input type="number" id="grid-cols" value="9" min="1" max="100" step="1" class="input-text">
+                    </div>
+                    <div class="form-group">
+                        <label for="grid-rows">Páginas Verticais (V)</label>
+                        <input type="number" id="grid-rows" value="8" min="1" max="100" step="1" class="input-text">
+                    </div>
+                </div>
+
+                <div class="grid-2col">
+                    <div class="form-group">
+                        <label for="gutter">Espaçamento / Gutter (mm)</label>
+                        <input type="number" id="gutter" value="3" min="0" max="50" step="0.5" class="input-text">
+                    </div>
+                    <div class="form-group checkbox-align">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="allow-rotation" checked>
+                            <span>Permitir giro 90°</span>
+                        </label>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3. Distribuição & Sequência -->
+            <section class="card-section">
+                <div class="section-title">
+                    <span class="step-num">3</span>
+                    <h2>Distribuição</h2>
+                </div>
+
+                <div class="radio-column">
+                    <label class="radio-label">
+                        <input type="radio" name="dist-mode" value="sequential" checked>
+                        <div>
+                            <strong>Sequencial (1..N contínuo por chapa)</strong>
+                            <p class="help-text">Preserva a sequência de rótulos numerados da esquerda para a direita, de cima para baixo.</p>
+                        </div>
+                    </label>
+                    <label class="radio-label">
+                        <input type="radio" name="dist-mode" value="cloned">
+                        <div>
+                            <strong>Clonado (Repetir prancheta ativa)</strong>
+                            <p class="help-text">Preenche a chapa inteira repetindo a mesma prancheta (Step & Repeat).</p>
+                        </div>
+                    </label>
+                </div>
+            </section>
+
+            <!-- 4. Acabamento & Nomenclatura -->
+            <section class="card-section">
+                <div class="section-title">
+                    <span class="step-num">4</span>
+                    <h2>Acabamento & Nomes</h2>
+                </div>
+
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="generate-marks" checked>
+                        <span>Gerar marcas de corte nos cruzamentos</span>
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label for="name-template">Template do Nome das Pranchetas</label>
+                    <input type="text" id="name-template" value="{date}_{sheet_w}x{sheet_h}mm_S{index:02}" class="input-text font-mono">
+                    <span class="help-text">Exemplo: 20261119_330x480mm_S01</span>
+                </div>
+            </section>
+
+            <!-- 5. Preview Card -->
+            <div class="preview-card" id="preview-card">
+                <div class="preview-header">
+                    <span class="preview-title">Aproveitamento Estimado</span>
+                    <span class="preview-badge" id="preview-badge">Calculando...</span>
+                </div>
+                <div class="preview-body" id="preview-body">
+                    Aguardando leitura do documento...
+                </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="progress-wrap" id="progress-wrap" style="display: none;">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <span class="progress-text" id="progress-text">Processando...</span>
+            </div>
+        </main>
+
+        <!-- Footer Actions -->
+        <footer class="app-footer">
+            <button id="btn-refresh" class="btn btn-secondary" title="Recarregar pranchetas do Illustrator">
+                ↻ Atualizar
+            </button>
+            <button id="btn-impose" class="btn btn-primary">
+                Impor em Novo Documento .AI
+            </button>
+        </footer>
+    </div>
+
+    <!-- Scripts -->
+    <script src="lib/CSInterface.js"></script>
+    <script src="main.js"></script>
+</body>
+</html>

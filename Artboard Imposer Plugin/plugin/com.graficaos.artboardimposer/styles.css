@@ -1,0 +1,364 @@
+/* GraficaOS Artboard Imposer — Stylesheet */
+:root {
+    --bg-dark: #1e1e1e;
+    --bg-card: #252526;
+    --bg-input: #2d2d30;
+    --border-color: #3e3e42;
+    --text-primary: #cccccc;
+    --text-muted: #858585;
+    --text-bright: #ffffff;
+    --accent: #0e639c;
+    --accent-hover: #1177bb;
+    --success: #4ec9b0;
+    --warning: #ce9178;
+    --radius: 4px;
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: Consolas, "Courier New", monospace;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    background-color: var(--bg-dark);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: 11px;
+    line-height: 1.4;
+    user-select: none;
+    overflow-x: hidden;
+}
+
+.app-container {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+/* Header */
+.app-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: #181818;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.logo-area {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.app-logo {
+    width: 24px;
+    height: 24px;
+}
+
+.title-wrap h1 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-bright);
+    letter-spacing: 0.3px;
+}
+
+.subtitle {
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.doc-badge {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 10px;
+    font-size: 10px;
+    background: #2a2a2a;
+    border: 1px solid var(--border-color);
+}
+
+.badge-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warning);
+}
+
+.badge-success .badge-dot {
+    background: var(--success);
+}
+
+.badge-warning .badge-dot {
+    background: var(--warning);
+}
+
+/* Form Content */
+.form-content {
+    flex: 1;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.card-section {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+}
+
+.section-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 50%;
+    font-size: 9px;
+    font-weight: bold;
+}
+
+.section-title h2 {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-bright);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+/* Forms */
+.form-group {
+    margin-bottom: 8px;
+}
+
+.form-group:last-child {
+    margin-bottom: 0;
+}
+
+label {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.input-text, .input-select {
+    width: 100%;
+    height: 24px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    color: var(--text-bright);
+    font-size: 11px;
+    padding: 2px 6px;
+    outline: none;
+    transition: border-color 0.2s;
+}
+
+.input-text:focus, .input-select:focus {
+    border-color: var(--accent);
+}
+
+.font-mono {
+    font-family: var(--font-mono);
+    font-size: 10px;
+}
+
+.help-text {
+    font-size: 9px;
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+/* Grids */
+.grid-2col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.grid-4col {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+}
+
+.checkbox-align {
+    display: flex;
+    align-items: flex-end;
+    padding-bottom: 4px;
+}
+
+.margin-details {
+    margin-top: 6px;
+    border-top: 1px solid #333333;
+    padding-top: 6px;
+}
+
+.margin-details summary {
+    cursor: pointer;
+    font-size: 10px;
+    color: var(--text-muted);
+    outline: none;
+}
+
+.margin-details summary:hover {
+    color: var(--text-bright);
+}
+
+.margin-inputs {
+    margin-top: 6px;
+}
+
+/* Radio & Checkbox */
+.radio-row {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.radio-column {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.radio-label, .checkbox-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    cursor: pointer;
+    color: var(--text-primary);
+    font-size: 11px;
+}
+
+.radio-label input, .checkbox-label input {
+    margin-top: 2px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+/* Preview Card */
+.preview-card {
+    background: #1c2333;
+    border: 1px solid #293856;
+    border-radius: var(--radius);
+    padding: 10px 12px;
+}
+
+.preview-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+}
+
+.preview-title {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #93c5fd;
+    font-weight: 600;
+}
+
+.preview-badge {
+    font-size: 9px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: #1e3a8a;
+    color: #bfdbfe;
+    font-weight: bold;
+}
+
+.preview-body {
+    font-size: 11px;
+    color: #e2e8f0;
+}
+
+/* Progress */
+.progress-wrap {
+    margin-top: 4px;
+}
+
+.progress-bar {
+    width: 100%;
+    height: 6px;
+    background: #333333;
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.progress-fill {
+    width: 0%;
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.3s;
+}
+
+.progress-text {
+    display: block;
+    font-size: 10px;
+    color: var(--text-muted);
+    text-align: center;
+    margin-top: 4px;
+}
+
+/* Footer */
+.app-footer {
+    display: flex;
+    gap: 8px;
+    padding: 10px 14px;
+    background: #181818;
+    border-top: 1px solid var(--border-color);
+}
+
+.btn {
+    height: 28px;
+    border-radius: var(--radius);
+    border: none;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.2s, opacity 0.2s;
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.btn-secondary {
+    background: #333333;
+    color: var(--text-primary);
+    padding: 0 10px;
+}
+
+.btn-secondary:hover:not(:disabled) {
+    background: #444444;
+}
+
+.btn-primary {
+    flex: 1;
+    background: var(--accent);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
