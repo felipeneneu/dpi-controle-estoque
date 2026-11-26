@@ -7,6 +7,7 @@ import { sendToRecipients } from '../../lib/whatsapp.js';
 import { getSetting } from '../../lib/settings.js';
 import { divideAreaToLength, subtractStock, toPrecision } from '../../lib/math.js';
 import { dispatchStockAlert } from '../../lib/notification-resend.js';
+import { matchItemByFilename, extractBobinaSerial } from '../../lib/sku-matcher.js';
 import type { NewJob } from './job-detector.js';
 
 const SYSTEM_ACTOR_ID = 'hp-agent-system';
@@ -172,7 +173,18 @@ export async function deductStockForJob(
     const widthFromMedia = parseMediaWidthM(job.mediaType);
     const widthHint = widthFromJobName ?? widthFromMedia;
 
-    const item = findMediaItem(rows, job.mediaType, widthHint) ?? null;
+    // Prioriza correspondência pelo SKU cadastrado no nome do arquivo ou serial de bobina
+    const skuMatch = matchItemByFilename(job.jobName, rows);
+    const bobinaSerialFromJob = extractBobinaSerial(job.jobName);
+
+    // Se houver SKU no nome do arquivo, usa o material do SKU; caso contrário, busca por mediaType configurado na impressora
+    const item = skuMatch?.item ?? findMediaItem(rows, job.mediaType, widthHint) ?? null;
+
+    if (!item && !bobinaSerialFromJob) {
+      console.warn(`[HP Agent] Job "${job.jobName}" sem correspondência de material por SKU nem mediaType. Débito automático suspenso (PENDING_BIND).`);
+      await db.update(printJobs).set({ materialStatus: 'PENDING_BIND' }).where(eq(printJobs.jobId, job.jobId));
+      return;
+    }
 
     if (item) {
       // Checar se o SKU possui vínculo com alguma impressora no catálogo de máquinas (quando há vínculos cadastrados)

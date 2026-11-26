@@ -434,6 +434,28 @@ export interface ImpositionJob {
   createdAt: string | null;
 }
 
+export async function downloadStockExcel(params?: { category?: string; machineId?: string }) {
+  const token = getToken();
+  const query = new URLSearchParams();
+  if (params?.category) query.set("category", params.category);
+  if (params?.machineId) query.set("machineId", params.machineId);
+
+  const url = `${backendUrl()}/api/stock-items/export-excel?${query.toString()}`;
+  const res = await fetch(url, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Falha ao exportar planilha Excel");
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = `estoque_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(blobUrl);
+}
+
 export interface ImpositionJobList {
   rows: ImpositionJob[];
   total: number;

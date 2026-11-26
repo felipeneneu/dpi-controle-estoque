@@ -9,6 +9,7 @@ import { useMachines } from "@/lib/queries/machines";
 import { useStockSocket } from "@/hooks/use-stock-socket";
 import { LoadingState } from "@/components/ui/spinner";
 import { StockDataTable } from "@/components/stock/stock-data-table";
+import { OnboardingSetupCard } from "@/components/onboarding-setup-card";
 import { StockSearch } from "@/components/stock/stock-search";
 import { StockItemDrilldownDialog } from "@/components/stock/stock-item-drilldown-dialog";
 import { StockInkConsumptionDialog } from "@/components/stock/stock-ink-consumption-dialog";
@@ -58,6 +59,8 @@ function EstoqueContent() {
   const machines = useMachines().data ?? [];
   const user = getUserApi();
   const userRole = user?.role ?? "OPERATOR";
+  const hasLinkedMaterials = machines.some((m) => (m.itemIds?.length ?? 0) > 0);
+  const hasActiveBobina = machines.some((m) => !!m.activeBobina);
 
   const deleteMutation = useDeleteStockItem();
 
@@ -186,6 +189,13 @@ function EstoqueContent() {
           />
         </div>
       </div>
+
+      <OnboardingSetupCard
+        totalItems={items.length}
+        totalMachines={machines.length}
+        hasLinkedMaterials={hasLinkedMaterials}
+        hasActiveBobina={hasActiveBobina}
+      />
 
       {loading ? (
         <LoadingState label="Carregando estoque…" />

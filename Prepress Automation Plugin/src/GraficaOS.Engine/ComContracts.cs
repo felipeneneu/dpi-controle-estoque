@@ -23,6 +23,12 @@ public sealed record MarginsDto(
     double Bottom = 0,
     double Left = 0);
 
+public sealed record BleedDto(
+    double Top = 0,
+    double Right = 0,
+    double Bottom = 0,
+    double Left = 0);
+
 public sealed record MarksDto(
     bool Enabled = true,
     string Type = "mimaki-fcrm",
@@ -45,7 +51,8 @@ public sealed record ImposeRequestDto(
     string SurplusPolicy,
     string SubstrateKind,
     double? MaxLengthMm,
-    MarksDto? Marks);
+    MarksDto? Marks,
+    BleedDto? Bleed = null);
 
 // ── Response DTOs ─────────────────────────────────────────────────────
 

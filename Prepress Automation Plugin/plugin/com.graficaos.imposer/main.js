@@ -41,12 +41,39 @@
     return Math.round(val * 10) / 10;
   }
 
+  // ── Helpers Defensivos de DOM (Previnem Null Reference) ───────────
+  function safeVal(id, fallback = 0) {
+    const el = document.getElementById(id);
+    if (!el) return fallback;
+    const v = parseFloat(el.value);
+    return Number.isFinite(v) ? v : fallback;
+  }
+
+  function safeChecked(id, fallback = false) {
+    const el = document.getElementById(id);
+    return el ? el.checked : fallback;
+  }
+
+  function safeStr(id, fallback = '') {
+    const el = document.getElementById(id);
+    return el ? el.value : fallback;
+  }
+
+  function getBleedValues() {
+    const fallbackMm = safeVal('bleedMm', 0);
+    const top = toMm(safeVal('bleedTop', fallbackMm), currentUnit);
+    const bottom = toMm(safeVal('bleedBottom', fallbackMm), currentUnit);
+    const left = toMm(safeVal('bleedLeft', fallbackMm), currentUnit);
+    const right = toMm(safeVal('bleedRight', fallbackMm), currentUnit);
+    return { top, bottom, left, right };
+  }
+
   function handleUnitChange(newUnit) {
     if (newUnit === currentUnit) return;
     const oldUnit = currentUnit;
     currentUnit = newUnit;
 
-    const fields = ['sheetW', 'sheetH', 'artW', 'artH', 'gapMm', 'bleedMm', 'marginMm', 'markOffset', 'markLength'];
+    const fields = ['sheetW', 'sheetH', 'artW', 'artH', 'gapMm', 'bleedMm', 'bleedTop', 'bleedBottom', 'bleedLeft', 'bleedRight', 'marginMm', 'markOffset', 'markLength', 'mimakiMarkSize', 'mimakiOffset', 'nestingShiftMm', 'nestingInsetMm', 'linearShiftMm', 'linearInsetMm'];
     fields.forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -58,6 +85,7 @@
     });
 
     updateUnitLabels(newUnit);
+    updateTrimBoxSummary();
     logInfo(`Unidade alterada para: ${newUnit}`);
   }
 
@@ -68,10 +96,15 @@
       lblArtW: `Arte L (${unit})`,
       lblArtH: `Arte A (${unit})`,
       lblGap: `Gap (${unit})`,
-      lblBleed: `Sangria (${unit})`,
+      lblBleedTitle: `Sangria (${unit}) — TrimBox / Refile`,
+      lblBleedTop: `Sup (${unit})`,
+      lblBleedBottom: `Inf (${unit})`,
+      lblBleedLeft: `Esq (${unit})`,
+      lblBleedRight: `Dir (${unit})`,
       lblMargin: `Margem (${unit})`,
-      lblMarkOffset: `Offset (${unit}) [9 pt]`,
-      lblMarkLength: `Comp. (${unit}) [18 pt]`,
+      lblMarkOffset: `Offset Preps (${unit}) [9 pt]`,
+      lblMarkLength: `Comp. Preps (${unit}) [18 pt]`,
+      lblMimakiMarkSize: `Tamanho Mimaki (${unit})`,
     };
     Object.keys(labels).forEach(id => {
       const el = document.getElementById(id);
@@ -96,11 +129,30 @@
     }
   }
 
+  function syncArtboardToSheetDimensions(targetWMm, targetHMm) {
+    const sheetWVal = (targetWMm !== undefined) ? fromMm(targetWMm, currentUnit) : (parseFloat(document.getElementById('sheetW').value) || 0);
+    const sheetHVal = (targetHMm !== undefined) ? fromMm(targetHMm, currentUnit) : (parseFloat(document.getElementById('sheetH').value) || 0);
+    const wMm = (targetWMm !== undefined) ? targetWMm : toMm(sheetWVal, currentUnit);
+    const hMm = (targetHMm !== undefined) ? targetHMm : toMm(sheetHVal, currentUnit);
+    if (!Number.isFinite(wMm) || !Number.isFinite(hMm) || wMm <= 0 || hMm <= 0) return;
+
+    evalJsx('setArtboardDimensions', [wMm, hMm], (res) => {
+      try {
+        const parsed = JSON.parse(res);
+        if (parsed && parsed.success) {
+          logInfo(`📐 Prancheta redimensionada: ${roundUnit(sheetWVal, currentUnit)}×${roundUnit(sheetHVal, currentUnit)}${currentUnit}`);
+        }
+      } catch (e) {}
+    });
+  }
+
   function handleSheetPresetChange() {
     const preset = document.getElementById('sheetPreset').value;
     if (preset === 'custom') return;
 
     if (preset === 'active_artboard') {
+      const chk = document.getElementById('chkKeepArtboard');
+      if (chk) chk.checked = true;
       ensureExtendScriptLoaded(() => {
         evalJsx('getActiveArtboardBounds', [], (res) => {
           handleArtboardBoundsResult(res);
@@ -115,6 +167,11 @@
       const h = fromMm(dims.h, currentUnit);
       document.getElementById('sheetW').value = roundUnit(w, currentUnit);
       document.getElementById('sheetH').value = roundUnit(h, currentUnit);
+
+      // Redimensiona automaticamente a prancheta ativa para o operador visualizar na tela
+      const chk = document.getElementById('chkKeepArtboard');
+      if (chk) chk.checked = false;
+      syncArtboardToSheetDimensions(dims.w, dims.h);
     }
   }
 
@@ -122,6 +179,13 @@
     const presetSel = document.getElementById('sheetPreset');
     if (presetSel && presetSel.value !== 'custom') {
       presetSel.value = 'custom';
+    }
+  }
+
+  function onSheetChangeManual() {
+    const chk = document.getElementById('chkKeepArtboard');
+    if (chk && !chk.checked) {
+      syncArtboardToSheetDimensions();
     }
   }
 
@@ -314,6 +378,9 @@
   // ── Botões e Controles ────────────────────────────────────────────
 
   function setupButtons() {
+    const btnCreateLayers = document.getElementById('btnCreateLayers');
+    if (btnCreateLayers) btnCreateLayers.addEventListener('click', handleCreateLayers);
+
     document.getElementById('btnPlan').addEventListener('click', handlePlan);
     document.getElementById('btnImpose').addEventListener('click', handleImpose);
     document.getElementById('btnClearLog').addEventListener('click', clearLog);
@@ -330,18 +397,52 @@
     if (sheetSel) sheetSel.addEventListener('change', handleSheetPresetChange);
 
     const sheetW = document.getElementById('sheetW');
-    if (sheetW) sheetW.addEventListener('input', onSheetInputManual);
+    if (sheetW) {
+      sheetW.addEventListener('input', onSheetInputManual);
+      sheetW.addEventListener('change', onSheetChangeManual);
+    }
     const sheetH = document.getElementById('sheetH');
-    if (sheetH) sheetH.addEventListener('input', onSheetInputManual);
+    if (sheetH) {
+      sheetH.addEventListener('input', onSheetInputManual);
+      sheetH.addEventListener('change', onSheetChangeManual);
+    }
 
-    const btnLock = document.getElementById('btnLockArtSize');
-    if (btnLock) {
-      btnLock.addEventListener('click', () => {
-        setArtSizeLocked(!isArtSizeLocked, true);
-        if (!isArtSizeLocked) {
-          lastSeenBounds = null;
-          refreshSelectionMeasurements();
-        }
+    const chkKeepAb = document.getElementById('chkKeepArtboard');
+    if (chkKeepAb) {
+      chkKeepAb.addEventListener('change', () => {
+        if (!chkKeepAb.checked) syncArtboardToSheetDimensions();
+      });
+    }
+
+    function toggleLock() {
+      setArtSizeLocked(!isArtSizeLocked, true);
+      if (!isArtSizeLocked) {
+        lastSeenBounds = null;
+        refreshSelectionMeasurements();
+      }
+    }
+    const btnLockW = document.getElementById('btnLockArtW');
+    if (btnLockW) btnLockW.addEventListener('click', toggleLock);
+    const btnLockH = document.getElementById('btnLockArtH');
+    if (btnLockH) btnLockH.addEventListener('click', toggleLock);
+
+    const opMode = document.getElementById('operationMode');
+    if (opMode) opMode.addEventListener('change', handleOperationModeChange);
+
+    const chkTeteBeche = document.getElementById('chkLinearTeteBeche');
+    const teteBecheSettings = document.getElementById('linearTeteBecheSettings');
+    if (chkTeteBeche && teteBecheSettings) {
+      chkTeteBeche.addEventListener('change', () => {
+        teteBecheSettings.style.display = chkTeteBeche.checked ? 'block' : 'none';
+      });
+    }
+
+    const headFootSel = document.getElementById('headFootSelector');
+    const nestingSettings = document.getElementById('nestingSettings');
+    if (headFootSel && nestingSettings) {
+      headFootSel.addEventListener('change', () => {
+        const val = headFootSel.value;
+        nestingSettings.style.display = (val.indexOf('tete_beche') === 0 || val.indexOf('colmeia') === 0) ? 'block' : 'none';
       });
     }
 
@@ -365,7 +466,116 @@
       });
     }
 
+    setupBleedControls();
     updateArtLockUI();
+  }
+
+  // ── Controle de Sangria (Bleed 4 Lados com Vínculo 🔗) ───────────
+  let isBleedLinked = true;
+  try {
+    const saved = localStorage.getItem('graficaos_bleed_linked');
+    if (saved !== null) isBleedLinked = (saved === 'true');
+  } catch (e) {}
+
+  function updateBleedLinkUI() {
+    const btn = document.getElementById('btnLinkBleed');
+    if (!btn) return;
+    if (isBleedLinked) {
+      btn.classList.add('active');
+      btn.title = 'Sangria vinculada (simétrica nos 4 lados)';
+    } else {
+      btn.classList.remove('active');
+      btn.title = 'Sangria desvinculada (independente por lado)';
+    }
+  }
+
+  function updateTrimBoxSummary() {
+    const artWEl = document.getElementById('artW');
+    const artHEl = document.getElementById('artH');
+    const topEl = document.getElementById('bleedTop');
+    const botEl = document.getElementById('bleedBottom');
+    const leftEl = document.getElementById('bleedLeft');
+    const rightEl = document.getElementById('bleedRight');
+    const valEl = document.getElementById('trimBoxVal');
+    const artSizeModeEl = document.getElementById('artSizeMode');
+    if (!valEl) return;
+
+    const w = parseFloat(artWEl ? artWEl.value : 0) || 0;
+    const h = parseFloat(artHEl ? artHEl.value : 0) || 0;
+    const top = parseFloat(topEl ? topEl.value : 0) || 0;
+    const bot = parseFloat(botEl ? botEl.value : 0) || 0;
+    const left = parseFloat(leftEl ? leftEl.value : 0) || 0;
+    const right = parseFloat(rightEl ? rightEl.value : 0) || 0;
+    const isTrimMode = !artSizeModeEl || artSizeModeEl.value === 'trim';
+
+    if (isTrimMode) {
+      const bleedW = w + left + right;
+      const bleedH = h + top + bot;
+      valEl.textContent = `${roundUnit(w, currentUnit)} × ${roundUnit(h, currentUnit)} ${currentUnit} (Bruto com sangria: ${roundUnit(bleedW, currentUnit)} × ${roundUnit(bleedH, currentUnit)} ${currentUnit})`;
+    } else {
+      const trimW = Math.max(0, w - (left + right));
+      const trimH = Math.max(0, h - (top + bot));
+      valEl.textContent = `${roundUnit(trimW, currentUnit)} × ${roundUnit(trimH, currentUnit)} ${currentUnit} (Bruto: ${roundUnit(w, currentUnit)} × ${roundUnit(h, currentUnit)} ${currentUnit})`;
+    }
+  }
+
+  function syncBleedInputs(sourceVal) {
+    if (!isBleedLinked) return;
+    const sides = ['bleedTop', 'bleedBottom', 'bleedLeft', 'bleedRight'];
+    sides.forEach(id => {
+      const el = document.getElementById(id);
+      if (el && el.value !== sourceVal) el.value = sourceVal;
+    });
+    const hidden = document.getElementById('bleedMm');
+    if (hidden) hidden.value = sourceVal;
+    updateTrimBoxSummary();
+  }
+
+  function setupBleedControls() {
+    const btn = document.getElementById('btnLinkBleed');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        isBleedLinked = !isBleedLinked;
+        try { localStorage.setItem('graficaos_bleed_linked', String(isBleedLinked)); } catch (e) {}
+        updateBleedLinkUI();
+        if (isBleedLinked) {
+          const topVal = document.getElementById('bleedTop') ? document.getElementById('bleedTop').value : '0';
+          syncBleedInputs(topVal);
+        }
+        updateTrimBoxSummary();
+      });
+    }
+
+    const sides = ['bleedTop', 'bleedBottom', 'bleedLeft', 'bleedRight'];
+    sides.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', (e) => {
+          if (isBleedLinked) {
+            syncBleedInputs(e.target.value);
+          } else {
+            const hidden = document.getElementById('bleedMm');
+            if (hidden) hidden.value = document.getElementById('bleedTop').value;
+          }
+          updateTrimBoxSummary();
+        });
+      }
+    });
+
+    ['artW', 'artH'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', updateTrimBoxSummary);
+      }
+    });
+
+    const artSizeModeEl = document.getElementById('artSizeMode');
+    if (artSizeModeEl) {
+      artSizeModeEl.addEventListener('change', updateTrimBoxSummary);
+    }
+
+    updateBleedLinkUI();
+    updateTrimBoxSummary();
   }
 
   // ── Motor COM (via probe) ─────────────────────────────────────────
@@ -426,35 +636,105 @@
   }
 
   function buildRequest() {
-    const sheetW = toMm(parseFloat(document.getElementById('sheetW').value) || 710, currentUnit);
-    const sheetH = toMm(parseFloat(document.getElementById('sheetH').value) || 1000, currentUnit);
-    const artW = toMm(parseFloat(document.getElementById('artW').value) || 49, currentUnit);
-    const artH = toMm(parseFloat(document.getElementById('artH').value) || 74, currentUnit);
-    const target = parseInt(document.getElementById('targetCopies').value, 10) || 1;
-    const gap = toMm(parseFloat(document.getElementById('gapMm').value) || 0, currentUnit);
-    const margin = toMm(parseFloat(document.getElementById('marginMm').value) || 0, currentUnit);
-    const marksType = document.getElementById('marksSelector').value;
-    const marksEnabled = (marksType === 'moldura' || marksType === 'preps_sample_group');
+    const sheetW = toMm(safeVal('sheetW', 710), currentUnit);
+    const sheetH = toMm(safeVal('sheetH', 1000), currentUnit);
+    const artW = toMm(safeVal('artW', 49), currentUnit);
+    const artH = toMm(safeVal('artH', 74), currentUnit);
+    const target = parseInt(safeStr('targetCopies', '112'), 10) || 1;
+    const gap = toMm(safeVal('gapMm', 0), currentUnit);
+    const margin = toMm(safeVal('marginMm', 0), currentUnit);
+    const marksType = safeStr('marksSelector', 'preps_sample_group');
+    const marksEnabled = (marksType === 'moldura' || marksType === 'preps_sample_group' || marksType === 'preps_cropmarks' || marksType.indexOf('mimaki_') === 0);
+
+    // Sangria nos 4 lados (Top, Bottom, Left, Right)
+    const { top: bleedTop, bottom: bleedBottom, left: bleedLeft, right: bleedRight } = getBleedValues();
+    const bleedSpec = (bleedTop > 0 || bleedBottom > 0 || bleedLeft > 0 || bleedRight > 0)
+      ? { top: bleedTop, bottom: bleedBottom, left: bleedLeft, right: bleedRight }
+      : null;
+
+    // Cálculo de passo efetivo para modos de contorno (Colmeia / Hexagonal e Tête-Bêche com Encaixe)
+    const headFoot = safeStr('headFootSelector', 'head_to_foot');
+    let effectiveArtW = artW;
+    let effectiveArtH = artH;
+
+    if (headFoot === 'colmeia_col') {
+      effectiveArtW = Math.max(1, (artW + gap) * 0.8660254 - gap);
+    } else if (headFoot === 'colmeia_row') {
+      effectiveArtH = Math.max(1, (artH + gap) * 0.8660254 - gap);
+    } else if (headFoot === 'tete_beche_col') {
+      const nInset = toMm(safeVal('nestingInsetMm', 0), currentUnit);
+      if (nInset > 0) effectiveArtW = Math.max(1, artW - nInset);
+    } else if (headFoot === 'tete_beche_row') {
+      const nInset = toMm(safeVal('nestingInsetMm', 0), currentUnit);
+      if (nInset > 0) effectiveArtH = Math.max(1, artH - nInset);
+    }
+
+    // Dedução obrigatória do espaço de marcas para que grade + marcas caibam estritamente dentro da folha/prancheta
+    let markAllowanceX = 0;
+    let markAllowanceY = 0;
+    if (marksType.indexOf('mimaki_') === 0 || marksType === 'moldura') {
+      const mSize = toMm(safeVal('mimakiMarkSize', 10), currentUnit);
+      const mOffset = toMm(safeVal('mimakiOffset', 5), currentUnit);
+      // Cada lado necessita de mOffset + mSize + folga perimetral
+      markAllowanceX = mOffset + mSize + 2.0;
+      // No topo há o triângulo de direção e marcas
+      markAllowanceY = mOffset + mSize + 5.0;
+    } else if (marksType === 'preps_sample_group' || marksType === 'preps_cropmarks') {
+      const pOffset = toMm(safeVal('markOffset', 3.175), currentUnit);
+      const pLength = toMm(safeVal('markLength', 6.35), currentUnit);
+      markAllowanceX = pOffset + pLength + 1.0;
+      markAllowanceY = pOffset + pLength + (marksType === 'preps_sample_group' ? 12.0 : 2.0);
+    }
+
+    const effectiveMarginTop = margin + markAllowanceY;
+    const effectiveMarginBottom = margin + (markAllowanceX > 0 ? markAllowanceX : 0);
+    const effectiveMarginLeft = margin + markAllowanceX;
+    const effectiveMarginRight = margin + markAllowanceX;
 
     return {
       schemaVersion: '1.0',
       requestId: generateRequestId(),
       sheetWMm: sheetW,
       sheetHMm: sheetH,
-      artWMm: artW,
-      artHMm: artH,
+      artWMm: effectiveArtW,
+      artHMm: effectiveArtH,
       gapMm: gap,
-      margins: { top: margin, right: margin, bottom: margin, left: margin },
+      margins: { top: effectiveMarginTop, right: effectiveMarginRight, bottom: effectiveMarginBottom, left: effectiveMarginLeft },
       targetCopies: target,
       forceRotation: null,
       surplusPolicy: 'fill_row',
       substrateKind: 'sheet',
       maxLengthMm: null,
       marks: marksEnabled ? { enabled: true, type: 'mimaki-fcrm', sizeMm: 20, offsetMm: 3 } : null,
+      bleed: bleedSpec,
     };
   }
 
   // ── Ações ─────────────────────────────────────────────────────────
+
+  function handleCreateLayers() {
+    logInfo('Estruturando camadas de pré-impressão no Illustrator...');
+    evalJsx('createPrepressLayers', [], (res) => {
+      try {
+        if (!res || res.indexOf('EvalScript error') !== -1 || res.indexOf('Error ') !== -1) {
+          logWarn('Falha ao comunicar com o Illustrator: ' + res);
+          return;
+        }
+        const data = typeof res === 'string' ? JSON.parse(res) : res;
+        if (data && data.success) {
+          logOk('Camadas configuradas: Faca (não-imprimível), Arte e Branco.');
+          if (data.details && data.details.length > 0) {
+            logInfo('Detalhes: ' + data.details.join(', '));
+          }
+          setBadge('ready', 'Camadas prontas');
+        } else {
+          logWarn((data && data.message) || 'Não foi possível criar as camadas. Verifique se há um documento aberto no Illustrator.');
+        }
+      } catch (e) {
+        logErr('Erro ao processar criação de camadas: ' + (e && e.message ? e.message : e));
+      }
+    });
+  }
 
   function handlePlan() {
     if (!engineOnline) { logErr('Motor offline. Verifique a instalação.'); return; }
@@ -470,7 +750,63 @@
     });
   }
 
+  function handleOperationModeChange() {
+    const opMode = document.getElementById('operationMode');
+    if (!opMode) return;
+    const mode = opMode.value;
+    const linearDiv = document.getElementById('linearMultiplyOptions');
+    const btnImpose = document.getElementById('btnImpose');
+    const btnPlan = document.getElementById('btnPlan');
+
+    if (mode === 'multiply_vertical') {
+      if (linearDiv) linearDiv.style.display = 'block';
+      if (btnImpose) btnImpose.textContent = 'Multiplicar Linhas';
+      if (btnPlan) btnPlan.style.display = 'none';
+    } else if (mode === 'multiply_horizontal') {
+      if (linearDiv) linearDiv.style.display = 'block';
+      if (btnImpose) btnImpose.textContent = 'Multiplicar Colunas';
+      if (btnPlan) btnPlan.style.display = 'none';
+    } else {
+      if (linearDiv) linearDiv.style.display = 'none';
+      if (btnImpose) btnImpose.textContent = 'Impor';
+      if (btnPlan) btnPlan.style.display = 'inline-block';
+    }
+  }
+
   function handleImpose() {
+    const opMode = document.getElementById('operationMode') ? document.getElementById('operationMode').value : 'imposition';
+    if (opMode === 'multiply_vertical' || opMode === 'multiply_horizontal') {
+      const direction = (opMode === 'multiply_horizontal') ? 'horizontal' : 'vertical';
+      const count = parseInt(document.getElementById('linearCount').value, 10) || 4;
+      const fitToSheet = document.getElementById('chkFitToSheet') ? document.getElementById('chkFitToSheet').checked : false;
+      const gapMm = toMm(parseFloat(document.getElementById('gapMm').value) || 0, currentUnit);
+
+      const chkTeteBeche = document.getElementById('chkLinearTeteBeche');
+      const isTeteBeche = chkTeteBeche ? chkTeteBeche.checked : false;
+      const chkColmeia = document.getElementById('chkLinearColmeia');
+      const isColmeia = chkColmeia ? chkColmeia.checked : false;
+      const shiftMm = toMm(parseFloat(document.getElementById('linearShiftMm') ? document.getElementById('linearShiftMm').value : 0) || 0, currentUnit);
+      const insetMm = toMm(parseFloat(document.getElementById('linearInsetMm') ? document.getElementById('linearInsetMm').value : 0) || 0, currentUnit);
+
+      const descTeteBeche = isTeteBeche ? ` [Tête-Bêche 180°${shiftMm ? ` shift:${shiftMm}mm` : ''}${insetMm ? ` inset:${insetMm}mm` : ''}]` : (isColmeia ? ' [Colmeia Hexagonal]' : '');
+      logInfo(`Multiplicando seleção na ${direction === 'horizontal' ? 'horizontal (colunas)' : 'vertical (linhas)'}${descTeteBeche} (gap: ${gapMm}mm)...`);
+      trackEvent('imposition.requested', { mode: direction, teteBeche: isTeteBeche, colmeia: isColmeia });
+
+      evalJsx('applyLinearMultiplication', [direction, count, gapMm, fitToSheet, isTeteBeche, shiftMm, insetMm, isColmeia], (res) => {
+        try {
+          const r = JSON.parse(res);
+          if (!r.success) {
+            logErr(`${r.errorCode || 'ERRO'}: ${r.message}`);
+            return;
+          }
+          logOk(r.message || `Multiplicação concluída (${r.copiesCreated} cópias).`);
+        } catch (e) {
+          logErr(`Falha ao multiplicar: ${res}`);
+        }
+      });
+      return;
+    }
+
     if (!engineOnline) { logErr('Motor offline. Verifique a instalação.'); return; }
 
     ensureSelectionMeasurements(() => {
@@ -490,29 +826,59 @@
 
         handleResponse(result, 'bancada');
 
-        const marksType = document.getElementById('marksSelector').value;
-        const keepArtboard = document.getElementById('chkKeepArtboard').checked;
-        const drawTrimBoxGuides = document.getElementById('chkTrimBoxGuides').checked;
-        const markOffsetMm = toMm(parseFloat(document.getElementById('markOffset').value) || 3.175, currentUnit);
-        const markLengthMm = toMm(parseFloat(document.getElementById('markLength').value) || 6.35, currentUnit);
-        const strokeWidthPt = parseFloat(document.getElementById('strokeWidthPt').value) || 0.25;
-        const outsideOnly = document.getElementById('chkOutsideOnly').checked;
-        const bleedMm = toMm(parseFloat(document.getElementById('bleedMm').value) || 0, currentUnit);
-        const marginMm = toMm(parseFloat(document.getElementById('marginMm').value) || 0, currentUnit);
+        const marksType = safeStr('marksSelector', 'preps_sample_group');
+        const keepArtboard = safeChecked('chkKeepArtboard', true);
+        const drawTrimBoxGuides = safeChecked('chkTrimBoxGuides', true);
+        const markOffsetMm = toMm(safeVal('markOffset', 3.175), currentUnit);
+        const markLengthMm = toMm(safeVal('markLength', 6.35), currentUnit);
+        const strokeWidthPt = safeVal('strokeWidthPt', 0.25);
+        const outsideOnly = safeChecked('chkOutsideOnly', true);
 
-        const headFoot = document.getElementById('headFootSelector') ? document.getElementById('headFootSelector').value : 'head_to_foot';
+        // Sangria nos 4 lados (Top, Bottom, Left, Right)
+        const { top: bleedTop, bottom: bleedBottom, left: bleedLeft, right: bleedRight } = getBleedValues();
+        const bleedSpec = {
+          top: bleedTop,
+          bottom: bleedBottom,
+          left: bleedLeft,
+          right: bleedRight,
+          isLinked: isBleedLinked
+        };
+
+        const marginMm = toMm(safeVal('marginMm', 0), currentUnit);
+
+        const referenceOrientation = safeStr('referenceOrientation', 'head_up');
+        const headFoot = safeStr('headFootSelector', 'head_to_foot');
+        const nestingShiftMm = toMm(safeVal('nestingShiftMm', 0), currentUnit);
+        const nestingInsetMm = toMm(safeVal('nestingInsetMm', 0), currentUnit);
+
+        const chkMimakiAddMark = document.getElementById('chkMimakiAddMark');
+        const chkMimakiRoundFill = document.getElementById('chkMimakiRoundFill');
+        const mimakiOffsetMm = toMm(safeVal('mimakiOffset', 5), currentUnit);
+        const mimakiMarkSizeMm = toMm(safeVal('mimakiMarkSize', 10), currentUnit);
+        const mimakiStrokeMm = safeVal('mimakiStrokeWidth', 1.0);
 
         const options = {
           keepArtboard: keepArtboard,
+          artSizeMode: safeStr('artSizeMode', 'trim'),
+          referenceOrientation: referenceOrientation,
           headFoot: headFoot,
+          nestingShiftMm: nestingShiftMm,
+          nestingInsetMm: nestingInsetMm,
           marksType: marksType,
           drawTrimBoxGuides: drawTrimBoxGuides,
-          marginMm: marginMm,
+          marginMm: mimakiOffsetMm,
+          mimakiOffsetMm: mimakiOffsetMm,
+          mimakiOffsetPt: mimakiOffsetMm * (72.0 / 25.4),
           markOffsetPt: markOffsetMm * (72.0 / 25.4),
           markLengthPt: markLengthMm * (72.0 / 25.4),
           strokeWidthPt: strokeWidthPt,
           outsideOnly: outsideOnly,
-          bleedMm: bleedMm,
+          bleed: bleedSpec,
+          bleedMm: bleedTop,
+          mimakiMarkSizeMm: mimakiMarkSizeMm,
+          mimakiStrokeMm: mimakiStrokeMm,
+          mimakiAddDirectionMark: chkMimakiAddMark ? chkMimakiAddMark.checked : true,
+          mimakiRoundFill: chkMimakiRoundFill ? chkMimakiRoundFill.checked : false,
           shouldDrawFrame: marksType === 'moldura'
         };
 
@@ -732,22 +1098,30 @@
   } catch (e) {}
 
   function updateArtLockUI() {
-    const btn = document.getElementById('btnLockArtSize');
-    const icon = document.getElementById('lockIcon');
+    const btnW = document.getElementById('btnLockArtW');
+    const btnH = document.getElementById('btnLockArtH');
+    const iconW = document.getElementById('lockIconW');
+    const iconH = document.getElementById('lockIconH');
     const artW = document.getElementById('artW');
     const artH = document.getElementById('artH');
-    if (!btn || !icon) return;
+
+    const btns = [btnW, btnH].filter(Boolean);
+    const icons = [iconW, iconH].filter(Boolean);
 
     if (isArtSizeLocked) {
-      btn.classList.add('locked');
-      icon.textContent = '🔒';
-      btn.title = 'Tamanho BLOQUEADO: usando medidas manuais fixas (a seleção do Illustrator NÃO irá alterar estes valores). Clique para desbloquear.';
+      btns.forEach(b => {
+        b.classList.add('locked');
+        b.title = 'Tamanho BLOQUEADO: usando medidas manuais fixas (a seleção do Illustrator NÃO irá alterar estes valores). Clique para desbloquear.';
+      });
+      icons.forEach(i => i.textContent = '🔒');
       if (artW) artW.classList.add('input-locked');
       if (artH) artH.classList.add('input-locked');
     } else {
-      btn.classList.remove('locked');
-      icon.textContent = '🔓';
-      btn.title = 'Tamanho DINÂMICO: medindo automaticamente da seleção. Clique para travar estas medidas.';
+      btns.forEach(b => {
+        b.classList.remove('locked');
+        b.title = 'Tamanho DINÂMICO: medindo automaticamente da seleção. Clique para travar estas medidas.';
+      });
+      icons.forEach(i => i.textContent = '🔓');
       if (artW) artW.classList.remove('input-locked');
       if (artH) artH.classList.remove('input-locked');
     }
@@ -799,6 +1173,7 @@
         artH.value = h;
         logInfo(`Arte atualizada da seleção: ${w}×${h}${currentUnit}`);
     }
+    updateTrimBoxSummary();
   }
 
   function refreshSelectionMeasurements() {

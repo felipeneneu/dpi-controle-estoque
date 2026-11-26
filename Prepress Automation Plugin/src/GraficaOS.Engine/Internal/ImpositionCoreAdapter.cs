@@ -95,28 +95,38 @@ internal static class ImpositionCoreAdapter
             StepXMm: pieceW + req.GapMm,
             StepYMm: pieceH + req.GapMm,
             Rotate90: rotated,
-            Marks: BuildMarksOptions(req.Marks));
+            Marks: BuildMarksOptions(req.Marks, req.Bleed));
     }
 
     /// <summary>Converte MarksDto → MarksOptions do motor.</summary>
-    private static MarksOptions? BuildMarksOptions(MarksDto? marks)
+    private static MarksOptions? BuildMarksOptions(MarksDto? marks, BleedDto? bleed = null)
     {
         if (marks is null || !marks.Enabled)
             return null;
 
         var markType = marks.Type?.ToLowerInvariant() switch
         {
-            "mimaki-fcrm" => MarkType.MimakiTipo1Fcrm,
-            "mimaki-plain" => MarkType.MimakiTipo1Plain,
-            "mimaki-fcrm-rdg" => MarkType.MimakiTipo1FcrmRdg,
-            "crop" => MarkType.Crop,
+            "mimaki-fcrm" or "mimaki_fcrm" => MarkType.MimakiTipo1Fcrm,
+            "mimaki-plain" or "mimaki_plain" => MarkType.MimakiTipo1Plain,
+            "mimaki-fcrm-rdg" or "mimaki_fcrm_rdg" => MarkType.MimakiTipo1FcrmRdg,
+            "mimaki_out_tombo" or "mimaki-out-tombo" => MarkType.MimakiOutTombo,
+            "mimaki_in_tombo" or "mimaki-in-tombo" => MarkType.MimakiInTombo,
+            "mimaki_square_tombo" or "mimaki-square-tombo" => MarkType.MimakiSquareTombo,
+            "mimaki_gravo_tombo" or "mimaki-gravo-tombo" => MarkType.MimakiGravoTombo,
+            "mimaki_camera_dot" or "mimaki-camera-dot" => MarkType.MimakiCameraDot,
+            "crop" or "preps_cropmarks" or "preps_sample_group" => MarkType.Crop,
             _ => MarkType.MimakiTipo1Fcrm,
         };
+
+        var bleedSpec = bleed is not null
+            ? new BleedBoxSpec(bleed.Top, bleed.Bottom, bleed.Left, bleed.Right)
+            : null;
 
         return new MarksOptions(
             Type: markType,
             SizeMm: marks.SizeMm,
-            OffsetMm: marks.OffsetMm);
+            OffsetMm: marks.OffsetMm,
+            Bleed: bleedSpec);
     }
 
     // ── Helpers de parsing ────────────────────────────────────────────

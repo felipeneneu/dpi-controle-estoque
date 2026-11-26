@@ -220,6 +220,36 @@ export function useAddTintaLote() {
   })
 }
 
+export function useBulkDeleteStockItems() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (ids: string[]) =>
+      api<{ success: boolean; deletedCount: number }>("/api/stock-items/bulk-delete", {
+        method: "POST",
+        body: JSON.stringify({ ids }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: stockKeys.all })
+      queryClient.invalidateQueries({ queryKey: machineKeys.all })
+    },
+  })
+}
+
+export function useBulkCreateStockItems() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (items: any[]) =>
+      api<{ success: boolean; createdCount: number }>("/api/stock-items/bulk-create", {
+        method: "POST",
+        body: JSON.stringify({ items }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: stockKeys.all })
+      queryClient.invalidateQueries({ queryKey: machineKeys.all })
+    },
+  })
+}
+
 export function useDischargeTintaLote() {
   const queryClient = useQueryClient()
   return useMutation({

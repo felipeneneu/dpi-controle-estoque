@@ -123,4 +123,28 @@ public class PdfImposerTests : IDisposable
         qdfContent.Should().Contain("0 0 0 1 K");
         qdfContent.Should().MatchRegex(@"S\r?\nQ");
     }
+
+    [Fact]
+    public void BR_IsoBoxes_PageDictionaryEmitsBleedBoxAndTrimBox()
+    {
+        var inputQdf = Path.Combine(_tempDir, "input_isoboxes.qdf");
+        PdfInspector.CreateSampleQdfWithOcg(inputQdf);
+
+        var output = Path.Combine(_tempDir, "output_isoboxes.qdf");
+        var bleed = new Imposition.Core.Geometry.BleedBoxSpec(3.0, 3.0, 3.0, 3.0);
+        var options = new ImposeOptions(
+            SheetWMm: 700, SheetHMm: 1000,
+            Cols: 2, Rows: 2,
+            StartXMm: 10, StartYMm: 10,
+            StepXMm: 100, StepYMm: 100,
+            Rotate90: false,
+            Marks: new MarksOptions(MarkType.Crop, Bleed: bleed));
+
+        PdfInspector.ImposeQdf(inputQdf, output, options);
+
+        var qdfContent = File.ReadAllText(output, Latin1);
+        qdfContent.Should().Contain("/MediaBox [");
+        qdfContent.Should().Contain("/BleedBox [");
+        qdfContent.Should().Contain("/TrimBox [");
+    }
 }

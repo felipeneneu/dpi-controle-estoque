@@ -36,6 +36,64 @@
         </select>
     </div>
 
+    <!-- Ações Rápidas de Pré-Impressão -->
+    <div class="quick-tools-bar">
+        <button type="button" class="btn-quick-tool" id="btnCreateLayers" title="Cria e padroniza as camadas: Arte, Branco e Faca (não exportável / corte)">
+            <span class="btn-icon">📑</span>
+            <span>Criar Camadas (Arte • Branco • Faca)</span>
+        </button>
+    </div>
+
+    <!-- Modo de Operação -->
+    <div class="form-group" style="margin-bottom: 8px;">
+        <label for="operationMode">Modo de Operação</label>
+        <select id="operationMode">
+            <option value="imposition" selected>Imposição em Grade (Bancada N-up)</option>
+            <option value="multiply_vertical">Multiplicação Linear Vertical (Linhas)</option>
+            <option value="multiply_horizontal">Multiplicação Linear Horizontal (Colunas)</option>
+        </select>
+    </div>
+
+    <!-- Opções de Multiplicação Linear (Step & Repeat) -->
+    <div id="linearMultiplyOptions" style="display:none; margin-bottom: 10px; padding: 8px; background: var(--bg-secondary); border-radius: var(--radius); border: 1px solid #333;">
+        <div class="form-row">
+            <div class="form-group half">
+                <label>Quantidade de Cópias</label>
+                <input type="number" id="linearCount" value="4" min="2" />
+            </div>
+            <div class="form-group half" style="display:flex; align-items:center; margin-top:14px;">
+                <label class="checkbox-label" style="font-size:11px !important;">
+                    <input type="checkbox" id="chkFitToSheet" />
+                    Preencher até o fim da prancheta
+                </label>
+            </div>
+        </div>
+        <div class="form-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="chkLinearTeteBeche" />
+                Tête-Bêche (inverter cópias ímpares 180°)
+            </label>
+        </div>
+        <div class="form-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="chkLinearColmeia" />
+                Colmeia / Hexagonal (intercalar 50%)
+            </label>
+        </div>
+        <div id="linearTeteBecheSettings">
+            <div class="form-row">
+                <div class="form-group half">
+                    <label id="lblLinearShift">Shift Transversal (mm)</label>
+                    <input type="number" id="linearShiftMm" value="0" step="0.1" />
+                </div>
+                <div class="form-group half">
+                    <label id="lblLinearInset">Encaixe / Inset (mm)</label>
+                    <input type="number" id="linearInsetMm" value="0" step="0.1" />
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Bancada -->
     <section class="tab-content" id="content">
         <div class="form-group">
@@ -73,17 +131,29 @@
         <div class="form-row art-size-row">
             <div class="form-group half">
                 <label id="lblArtW">Arte L (mm)</label>
-                <input type="number" id="artW" value="49" step="0.1" />
-            </div>
-            <div class="lock-col">
-                <button type="button" id="btnLockArtSize" class="btn-lock" title="Bloquear tamanho manual da arte (impede que a seleção do Illustrator altere)">
-                    <span id="lockIcon">🔓</span>
-                </button>
+                <div class="input-lock-container">
+                    <input type="number" id="artW" value="49" step="0.1" />
+                    <button type="button" id="btnLockArtW" class="btn-input-lock" title="Bloquear tamanho manual (impede que a seleção altere)">
+                        <span id="lockIconW">🔓</span>
+                    </button>
+                </div>
             </div>
             <div class="form-group half">
                 <label id="lblArtH">Arte A (mm)</label>
-                <input type="number" id="artH" value="74" step="0.1" />
+                <div class="input-lock-container">
+                    <input type="number" id="artH" value="74" step="0.1" />
+                    <button type="button" id="btnLockArtH" class="btn-input-lock" title="Bloquear tamanho manual (impede que a seleção altere)">
+                        <span id="lockIconH">🔓</span>
+                    </button>
+                </div>
             </div>
+        </div>
+        <div class="form-group">
+            <label for="artSizeMode">Medida Informada da Arte</label>
+            <select id="artSizeMode">
+                <option value="trim" selected>Corte Final (TrimBox) — Sangria expande para fora (Padrão Preps)</option>
+                <option value="bleed">Arte Bruta com Sangria (BleedBox) — TrimBox fica no interior</option>
+            </select>
         </div>
         <div class="form-row">
             <div class="form-group half">
@@ -95,16 +165,43 @@
                 <input type="number" id="gapMm" value="0" step="0.1" min="0" />
             </div>
         </div>
-        <div class="form-row">
-            <div class="form-group half">
-                <label id="lblBleed">Sangria (mm)</label>
-                <input type="number" id="bleedMm" value="0" step="0.1" min="0" />
+
+        <!-- Seção de Sangria (Bleed nos 4 Lados) -->
+        <div class="bleed-section">
+            <div class="bleed-header">
+                <label id="lblBleedTitle">Sangria (mm) — TrimBox / Refile</label>
+                <button type="button" id="btnLinkBleed" class="btn-link-bleed active" title="Sangria vinculada (simétrica nos 4 lados)">🔗</button>
             </div>
-            <div class="form-group half">
-                <label id="lblMargin">Margem (mm)</label>
-                <input type="number" id="marginMm" value="0" step="0.1" min="0" />
+            <div class="bleed-grid">
+                <div class="bleed-cell">
+                    <span id="lblBleedTop">Sup (mm)</span>
+                    <input type="number" id="bleedTop" value="0" step="0.1" min="0" />
+                </div>
+                <div class="bleed-cell">
+                    <span id="lblBleedBottom">Inf (mm)</span>
+                    <input type="number" id="bleedBottom" value="0" step="0.1" min="0" />
+                </div>
+                <div class="bleed-cell">
+                    <span id="lblBleedLeft">Esq (mm)</span>
+                    <input type="number" id="bleedLeft" value="0" step="0.1" min="0" />
+                </div>
+                <div class="bleed-cell">
+                    <span id="lblBleedRight">Dir (mm)</span>
+                    <input type="number" id="bleedRight" value="0" step="0.1" min="0" />
+                </div>
+            </div>
+            <input type="hidden" id="bleedMm" value="0" />
+            <div class="trimbox-summary">
+                <span class="trimbox-label">Corte Final (TrimBox):</span>
+                <span class="trimbox-val" id="trimBoxVal">49 × 74 mm</span>
             </div>
         </div>
+
+        <div class="form-group">
+            <label id="lblMargin">Margem da Folha (mm)</label>
+            <input type="number" id="marginMm" value="0" step="0.1" min="0" />
+        </div>
+
         <div class="form-group">
             <label for="marksSelector">Marcas</label>
             <select id="marksSelector">
@@ -112,17 +209,47 @@
                 <option value="preps_cropmarks">Preps — Marcas de Corte (9pt/18pt)</option>
                 <option value="mimaki_finecut">Mimaki FineCut — Tipo 1 (4 Cantoneiras)</option>
                 <option value="mimaki_fcrm">Mimaki FineCut — FCRM (Fundo Branco/Sensor)</option>
+                <option value="mimaki_square_tombo">Mimaki FineCut — Square Tombo</option>
+                <option value="mimaki_out_tombo">Mimaki FineCut — Out Tombo</option>
+                <option value="mimaki_in_tombo">Mimaki FineCut — In Tombo</option>
+                <option value="mimaki_gravo_tombo">Mimaki FineCut — Gravo Tombo</option>
+                <option value="mimaki_camera_dot">Mimaki FineCut — Camera Dot</option>
                 <option value="moldura">Moldura de Registro</option>
                 <option value="none">Nenhuma</option>
             </select>
         </div>
         <div class="form-group">
-            <label for="headFootSelector">Orientação de Linhas (Preps)</label>
+            <label for="referenceOrientation">Orientação de Referência (Preps)</label>
+            <select id="referenceOrientation">
+                <option value="head_up" selected>Cabeça para Cima (Padrão 0°)</option>
+                <option value="head_right">Cabeça para a Direita (90° Horário)</option>
+                <option value="head_down">Cabeça para Baixo (180° Invertido)</option>
+                <option value="head_left">Cabeça para a Esquerda (90° Anti-horário)</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="headFootSelector">Orientação de Linhas / Colmeia / Tête-Bêche</label>
             <select id="headFootSelector">
                 <option value="head_to_foot" selected>Cabeça com Pé (Head to Foot - Padrão)</option>
-                <option value="head_to_head">Cabeça com Cabeça (Head to Head - Alternado)</option>
-                <option value="foot_to_foot">Pé com Pé (Foot to Foot - Alternado)</option>
+                <option value="head_to_head">Cabeça com Cabeça (Head to Head - Linhas Alternadas)</option>
+                <option value="foot_to_foot">Pé com Pé (Foot to Foot - Linhas Alternadas)</option>
+                <option value="tete_beche_col">Tête-Bêche em Colunas (180° intercalado)</option>
+                <option value="tete_beche_row">Tête-Bêche em Linhas (180° intercalado)</option>
+                <option value="colmeia_col">Colmeia Hexagonal Vertical (Intercalar Colunas)</option>
+                <option value="colmeia_row">Colmeia Hexagonal Horizontal (Intercalar Linhas)</option>
             </select>
+        </div>
+        <div id="nestingSettings" style="display:none; margin-top: 6px; margin-bottom: 8px; padding: 6px 8px; background: rgba(0, 0, 0, 0.25); border-radius: var(--radius); border-left: 3px solid var(--brand-bg);">
+            <div class="form-row">
+                <div class="form-group half">
+                    <label id="lblNestingShift">Shift Transversal (mm)</label>
+                    <input type="number" id="nestingShiftMm" value="0" step="0.1" />
+                </div>
+                <div class="form-group half">
+                    <label id="lblNestingInset">Encaixe / Inset (mm)</label>
+                    <input type="number" id="nestingInsetMm" value="0" step="0.1" />
+                </div>
+            </div>
         </div>
         <div class="form-group">
             <label class="checkbox-label">
@@ -157,6 +284,37 @@
                 </div>
             </div>
         </details>
+
+        <!-- Ajustes Avançados de Marcas Mimaki FineCut -->
+        <details id="detailsMimaki" class="advanced-section">
+            <summary>📐 Ajustes de Marcas Mimaki FineCut</summary>
+            <div class="form-row" style="margin-top: 6px;">
+                <div class="form-group half">
+                    <label id="lblMimakiMarkSize">Tamanho Marca (mm)</label>
+                    <input type="number" id="mimakiMarkSize" value="10" step="1" min="4" />
+                </div>
+                <div class="form-group half">
+                    <label id="lblMimakiOffset">Afastamento/Margem (mm)</label>
+                    <input type="number" id="mimakiOffset" value="5" step="1" min="0" />
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group half">
+                    <label>Traço Marca (mm)</label>
+                    <input type="number" id="mimakiStrokeWidth" value="1.0" step="0.1" min="0.1" />
+                </div>
+                <div class="form-group half" style="display:flex; flex-direction:column; gap:4px; margin-top:8px;">
+                    <label class="checkbox-label" style="font-size:11px !important;">
+                        <input type="checkbox" id="chkMimakiAddMark" checked />
+                        Marca de Direção (▲)
+                    </label>
+                    <label class="checkbox-label" style="font-size:11px !important;">
+                        <input type="checkbox" id="chkMimakiRoundFill" />
+                        Retângulo de Preenchimento
+                    </label>
+                </div>
+            </div>
+        </details>
     </section>
 
     <!-- Ações -->
@@ -164,6 +322,68 @@
         <button class="btn-secondary" id="btnPlan">Só calcular</button>
         <button class="btn-primary" id="btnImpose">Impor</button>
     </div>
+
+    <!-- Módulo Experimental Isolado (não altera o fluxo padrão acima) -->
+    <details id="experimentalSection" class="advanced-section" style="margin-top: 8px; border-color: #6b4fbb;">
+        <summary>🧪 Experimental (Clip Preps • F/V • Cotas mm)</summary>
+        <div style="margin-top: 8px;">
+            <div class="form-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" id="expZeroInternalBleed" checked />
+                    Zerar sangria interna quando Gap = 0 (Corte Seco)
+                </label>
+            </div>
+            <div class="form-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" id="expCenterOnSheet" checked />
+                    Centralizar grade na folha (esquadro F/V)
+                </label>
+            </div>
+            <div class="form-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" id="expDuplexEnabled" />
+                    Frente e Verso (Prancheta 1 = Frente, Prancheta 2 = Verso)
+                </label>
+            </div>
+            <div id="expDuplexOptions" style="display:none; padding: 6px 8px; margin-bottom: 6px; background: rgba(0,0,0,0.2); border-radius: var(--radius);">
+                <div class="form-group">
+                    <label for="expDuplexFlip">Giro do Verso (Registro)</label>
+                    <select id="expDuplexFlip">
+                        <option value="horizontal" selected>Giro Lateral (Tumble Horizontal)</option>
+                        <option value="vertical">Giro Cabeçalho (Vertical)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="expRotateBack180" />
+                        Rotacionar verso 180° (no giro vertical)
+                    </label>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" id="expShowCotas" checked />
+                    Mostrar medidas em mm nas marcas de corte (Guilhotina)
+                </label>
+            </div>
+            <div class="form-group">
+                <label for="expCotaRef">Referência da Cota (Esquadro)</label>
+                <select id="expCotaRef">
+                    <option value="base_left" selected>A partir do Pé (Base) e Esquerda</option>
+                    <option value="top_right">A partir do Topo e Direita</option>
+                    <option value="both">Ambas as bordas (Pé/Topo)</option>
+                </select>
+            </div>
+            <div style="display:flex; gap:6px; margin-top:4px;">
+                <button type="button" class="btn-secondary" id="btnExpAddCotas" style="flex:1;">
+                    📐 Só Add Medidas
+                </button>
+                <button type="button" class="btn-primary" id="btnExpImpose" style="flex:1;">
+                    🧪 Impor Experimental
+                </button>
+            </div>
+        </div>
+    </details>
 
     <!-- Log -->
     <div class="log-section">
@@ -225,5 +445,6 @@
     </script>
     <script src="lib/CSInterface.js"></script>
     <script src="main.js"></script>
+    <script src="experimental.js"></script>
 </body>
 </html>

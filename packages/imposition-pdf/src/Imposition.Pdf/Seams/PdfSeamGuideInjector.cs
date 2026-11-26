@@ -46,8 +46,8 @@ internal static class PdfSeamGuideInjector
 
         var sb = new StringBuilder();
         sb.AppendLine("q");
-        sb.AppendLine($"{N(guide.Cyan)} {N(guide.Magenta)} {N(guide.Yellow)} {N(guide.Black)} K");
-        sb.AppendLine($"{N(guide.Cyan)} {N(guide.Magenta)} {N(guide.Yellow)} {N(guide.Black)} k");
+        sb.AppendLine($"{N(guide.Cyan)} {N(guide.Magenta)} {N(guide.Yellow)} {guide.Black.ToString("0.00", CultureInfo.InvariantCulture)} K");
+        sb.AppendLine($"{N(guide.Cyan)} {N(guide.Magenta)} {N(guide.Yellow)} {guide.Black.ToString("0.00", CultureInfo.InvariantCulture)} k");
         sb.AppendLine($"{N(guide.ThicknessPt)} w");
         sb.AppendLine($"{N(x1Pt)} {N(y1Pt)} m");
         sb.AppendLine($"{N(x2Pt)} {N(y2Pt)} l");

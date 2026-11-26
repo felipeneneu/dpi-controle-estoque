@@ -211,4 +211,78 @@ public class ComContractTests
         act.Should().NotThrow(
             because: "FlushTelemetry deve retornar JSON válido sempre");
     }
+
+    // ── Sangria (4 Lados) e Mimaki Marks ──────────────────────────────
+
+    [Fact]
+    public void BR012_ImposeRequestDto_With4WayBleed_SerializesAndDeserializes()
+    {
+        var bleed = new GraficaOS.Engine.BleedDto(Top: 5.0, Right: 3.0, Bottom: 2.0, Left: 4.0);
+        var request = new GraficaOS.Engine.ImposeRequestDto(
+            SchemaVersion: "1.0",
+            RequestId: "test-bleed",
+            InputPath: null,
+            OutputDir: null,
+            SheetWMm: 320,
+            SheetHMm: 450,
+            ArtWMm: 90,
+            ArtHMm: 50,
+            GapMm: 0,
+            Margins: new GraficaOS.Engine.MarginsDto(5, 5, 5, 5),
+            TargetCopies: 100,
+            ForceRotation: null,
+            SurplusPolicy: "fill_row",
+            SubstrateKind: "sheet",
+            MaxLengthMm: null,
+            Marks: new GraficaOS.Engine.MarksDto(true, "mimaki_square_tombo", 10, 5),
+            Bleed: bleed);
+
+        var json = JsonSerializer.Serialize(request, GraficaOS.Engine.JsonDefaults.Options);
+        json.Should().Contain("\"bleed\":{\"top\":5,\"right\":3,\"bottom\":2,\"left\":4}");
+
+        var deserialized = JsonSerializer.Deserialize<GraficaOS.Engine.ImposeRequestDto>(
+            json, GraficaOS.Engine.JsonDefaults.Options);
+
+        deserialized.Should().NotBeNull();
+        deserialized!.Bleed.Should().NotBeNull();
+        deserialized.Bleed!.Top.Should().Be(5.0);
+        deserialized.Bleed!.Right.Should().Be(3.0);
+        deserialized.Bleed!.Bottom.Should().Be(2.0);
+        deserialized.Bleed!.Left.Should().Be(4.0);
+    }
+
+    [Fact]
+    public void BR013_ImpositionEngine_PlanWithMimakiAndBleed_ReturnsSuccess()
+    {
+        var engine = new GraficaOS.Engine.ImpositionEngine();
+        var request = new GraficaOS.Engine.ImposeRequestDto(
+            SchemaVersion: "1.0",
+            RequestId: "plan-mimaki-bleed",
+            InputPath: null,
+            OutputDir: null,
+            SheetWMm: 320,
+            SheetHMm: 450,
+            ArtWMm: 90,
+            ArtHMm: 50,
+            GapMm: 0,
+            Margins: new GraficaOS.Engine.MarginsDto(5, 5, 5, 5),
+            TargetCopies: 20,
+            ForceRotation: null,
+            SurplusPolicy: "fill_row",
+            SubstrateKind: "sheet",
+            MaxLengthMm: null,
+            Marks: new GraficaOS.Engine.MarksDto(true, "mimaki_out_tombo", 10, 5),
+            Bleed: new GraficaOS.Engine.BleedDto(Top: 3, Right: 3, Bottom: 3, Left: 3));
+
+        var jsonReq = JsonSerializer.Serialize(request, GraficaOS.Engine.JsonDefaults.Options);
+        var resultJson = engine.PlanImposition(jsonReq);
+
+        var res = JsonSerializer.Deserialize<GraficaOS.Engine.ImposeResponseDto>(
+            resultJson, GraficaOS.Engine.JsonDefaults.Options);
+
+        res.Should().NotBeNull();
+        res!.Success.Should().BeTrue();
+        res.Grid.Should().NotBeNull();
+        res.Grid!.PlannedUnits.Should().BeGreaterThan(0);
+    }
 }

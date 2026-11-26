@@ -396,3 +396,69 @@
   • Commit: dd5cbba — fix(step-repeat): corrigir alinhamento do TrimBox e recorte de
   marcas no pre-tratamento
   • Sem inclusão de binários ou PDFs de cliente no repositório.
+
+
+  
+  A implementação foi concluída e validada com sucesso em todas as camadas do
+  monorepo.
+  O resumo detalhado das mudanças e evidências de teste está disponível no artefato:
+  👉 walkthrough.md
+  ──────
+  ### Principais Entregas Realizadas:
+  1. Plugin do Illustrator (Prepress Automation Plugin):
+      • index.html e main.js: Adicionado seletor de modo artSizeMode com padrão Corte
+      Final (TrimBox) e atualização em tempo real do resumo com medidas nominais e
+      brutas com sangria.
+      • impose.jsx e marks.jsx: Corrigido drawTrimBoxGuides e drawCropMarksPreps para
+      que as marcas alinhem exatamente na borda nominal do TrimBox e iniciem o traço
+      fora do BleedBox perimetral, sem subtrair sangria duas vezes.
+  2. Sidecars de Imposição C#:
+      • Program.cs: Implementada resolução hierárquica ISO 32000 (TrimBox → CropBox →
+      MediaBox).
+      • Program.cs: Delimitação correta de TrimBox e BleedBox na emissão da folha.
+  3. Pipeline QDF / ISO 32000:
+      • QdfPipeline.cs: Emissão de /MediaBox, /BleedBox e /TrimBox estruturados no
+      dicionário /Page.
+  4. Validação:
+      • 81 testes unitários aprovados em Imposition.Pdf.Tests (incluindo teste
+      específico para as caixas ISO).
+      • 6 testes de integração aprovados em IllustratorImposerCLI.Tests.
+      • 0 falhas e integridade preservada.
+
+
+────────────────────────────────────────────────────────────
+> atualiza meu plugin do illustrator
+
+○ Thought for 13.0s (The engine is confirmed to be fully operational and registered,...)
+● Explored 1 file (deploy.ps1)
+● Ran 6 commands (+4 · $engineSrc = "Prepre... · Select-String -Path ...)
+● Explored 1 file (engine_probe.js)
+● Ran 2 commands (+1 · for ($v = 7; $v -le ...) (ctrl+o to expand)
+
+  O seu plugin do Illustrator foi atualizado com sucesso!
+  ### O que foi atualizado e implantado:
+  1. Pasta de Extensões do Illustrator (CEP):
+      • Instalado em: C:\Users\impressao\AppData\Roaming\Adobe\CEP\extensions\com.
+      graficaos.imposer
+      • Atualizados: index.html, main.js, impose.jsx e marks.jsx.
+  2. Motor COM (GraficaOS.Engine):
+      • Testado via probe WSH (engine_probe.js version) → respondendo 1.0.0 com êxito.
+  3. PlayerDebugMode:
+      • Ativado no Registro (CSXS.7 a CSXS.16) para garantir carregamento imediato sem
+      bloqueios de assinatura.
+
+  ──────
+  ### Como testar no Illustrator:
+
+  1. Se o Adobe Illustrator estiver aberto, feche e abra novamente (ou dê um clique
+  com o botão direito no painel do plugin e escolha Recarregar / Reload).
+  2. No menu superior do Illustrator, acesse:
+  Janela (Window) → Extensões (Extensions) → GraficaOS Prepress Automation.
+  3. Novidades na interface:
+      • Novo campo "Medida Informada da Arte":
+          • Corte Final (TrimBox) — Sangria expande para fora (Padrão Preps) (Padrão)
+          • Arte Bruta com Sangria (BleedBox) — TrimBox fica no interior
+      • Ao clicar em Obter Prancheta, ele preenche a medida e seleciona 
+      automaticamente o modo TrimBox.
+      • As marcas de corte e as linhas-guia do TrimBox agora respeitam o tamanho
+      nominal exato da sua arte, mantendo a sangria para fora sem decepar o trabalho.

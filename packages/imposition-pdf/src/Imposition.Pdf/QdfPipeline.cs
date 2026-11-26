@@ -169,10 +169,41 @@ internal static class QdfPipeline
         var rootPages = objs.FirstOrDefault(o => Regex.IsMatch(o.Dict, @"\/Type\s*/Pages\b"));
         if (rootPages is null) throw new InvalidOperationException("Objeto /Pages não encontrado.");
 
+        // Caixas de página ISO 32000 (MediaBox, BleedBox, TrimBox)
+        double pieceW0 = options.Rotate90 ? ph : pw;
+        double pieceH0 = options.Rotate90 ? pw : ph;
+        double gRight = startX + (options.Cols - 1) * stepX + pieceW0;
+        double gTop = startY + (options.Rows - 1) * stepY + pieceH0;
+
+        double bleedBoxX1 = Math.Max(0, startX);
+        double bleedBoxY1 = Math.Max(0, startY);
+        double bleedBoxX2 = Math.Min(sheetW, gRight);
+        double bleedBoxY2 = Math.Min(sheetH, gTop);
+
+        double trimBoxX1 = bleedBoxX1;
+        double trimBoxY1 = bleedBoxY1;
+        double trimBoxX2 = bleedBoxX2;
+        double trimBoxY2 = bleedBoxY2;
+
+        if (options.Marks?.Bleed != null && options.Marks.Bleed.HasBleed)
+        {
+            double bL = options.Marks.Bleed.LeftMm * pt;
+            double bB = options.Marks.Bleed.BottomMm * pt;
+            double bR = options.Marks.Bleed.RightMm * pt;
+            double bT = options.Marks.Bleed.TopMm * pt;
+
+            trimBoxX1 = Math.Min(bleedBoxX2, bleedBoxX1 + bL);
+            trimBoxY1 = Math.Min(bleedBoxY2, bleedBoxY1 + bB);
+            trimBoxX2 = Math.Max(trimBoxX1, bleedBoxX2 - bR);
+            trimBoxY2 = Math.Max(trimBoxY1, bleedBoxY2 - bT);
+        }
+
         sb.AppendLine($"{sheetPageNum} 0 obj");
         sb.AppendLine("<<");
         sb.AppendLine("  /Contents " + contentNum + " 0 R");
         sb.AppendLine($"  /MediaBox [0 0 {N(sheetW)} {N(sheetH)}]");
+        sb.AppendLine($"  /BleedBox [{N(bleedBoxX1)} {N(bleedBoxY1)} {N(bleedBoxX2)} {N(bleedBoxY2)}]");
+        sb.AppendLine($"  /TrimBox [{N(trimBoxX1)} {N(trimBoxY1)} {N(trimBoxX2)} {N(trimBoxY2)}]");
         sb.AppendLine($"  /Parent {rootPages.Num} 0 R");
         sb.AppendLine("  /Resources <<");
         sb.AppendLine("    /XObject <<");

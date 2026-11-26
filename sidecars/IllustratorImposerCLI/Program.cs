@@ -230,8 +230,8 @@ class Program
             if (!File.Exists(input))
                 throw new FileNotFoundException("Arquivo de origem não encontrado.", input);
 
-            // Leitura instantânea do MediaBox via PdfSharp
-            var (pieceWMm, pieceHMm) = ReadPdfMediaBox(input);
+            // Leitura de dimensões da arte seguindo hierarquia ISO 32000 (TrimBox -> CropBox -> MediaBox)
+            var (pieceWMm, pieceHMm) = ReadPdfPieceDimensions(input);
 
             // Planejamento matemático centralizado via imposition-core (ADR-021)
             Orientation? forcedOrientation = rotationArg switch
@@ -477,10 +477,24 @@ class Program
         }
     }
 
-    private static (double wMm, double hMm) ReadPdfMediaBox(string pdfPath)
+    private static (double wMm, double hMm) ReadPdfPieceDimensions(string pdfPath)
     {
         using var doc = PdfReader.Open(pdfPath, PdfDocumentOpenMode.Import);
         var page = doc.Pages[0];
+        
+        // Padrão Kodak Preps / ISO 32000: prioridade absoluta para TrimBox
+        var trim = page.TrimBox;
+        if (trim != null && trim.Width > 0 && trim.Height > 0)
+        {
+            return (trim.Width * PtToMm, trim.Height * PtToMm);
+        }
+
+        var crop = page.CropBox;
+        if (crop != null && crop.Width > 0 && crop.Height > 0)
+        {
+            return (crop.Width * PtToMm, crop.Height * PtToMm);
+        }
+
         var box = page.MediaBox;
         return (box.Width * PtToMm, box.Height * PtToMm);
     }

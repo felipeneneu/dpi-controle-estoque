@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState, useEffect } from "react";
+import { toast } from "sonner";
 import {
   useLegacyTable,
   getCoreRowModel,
@@ -9,7 +10,8 @@ import {
   getPaginationRowModel,
 } from "@tanstack/react-table/legacy";
 import { flexRender, type SortingState, type RowSelectionState } from "@tanstack/react-table";
-import { StockItem, StockCategory, StockStatus, CATEGORY_LABEL } from "@/lib/api";
+import { StockItem, StockCategory, StockStatus, CATEGORY_LABEL, downloadStockExcel } from "@/lib/api";
+import { useBulkDeleteStockItems } from "@/lib/queries/stock";
 import {
   Table,
   TableHeader,
@@ -19,9 +21,21 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { getStockColumns, StockTableActions } from "./stock-columns";
 import { StockToolbar } from "./stock-toolbar";
 import { exportStockToCsv } from "./export-csv";
+import { BulkCreateMaterialsDialog } from "./bulk-create-materials-dialog";
+import { Label70x20ImpositionDialog } from "./label-70x20-imposition-dialog";
 import {
   RiArrowLeftSLine,
   RiArrowRightSLine,
@@ -35,7 +49,11 @@ export interface StockDataTableProps {
   actions: StockTableActions;
   machines?: { id: string; name: string }[];
   defaultCategoryFilter?: "TODOS" | StockCategory;
+  defaultMachineFilter?: string;
+  defaultMachineId?: string;
+  defaultMachineName?: string;
   onPrintLabels?: () => void;
+  canManageStock?: boolean;
 }
 
 export function StockDataTable({
@@ -43,7 +61,11 @@ export function StockDataTable({
   actions,
   machines = [],
   defaultCategoryFilter = "TODOS",
+  defaultMachineFilter,
+  defaultMachineId,
+  defaultMachineName,
   onPrintLabels,
+  canManageStock = true,
 }: StockDataTableProps) {
   // Estados de busca e filtros
   const [search, setSearch] = useState("");
@@ -57,7 +79,20 @@ export function StockDataTable({
   }, [defaultCategoryFilter]);
 
   const [statusFilter, setStatusFilter] = useState<"TODOS" | StockStatus>("TODOS");
-  const [machineFilter, setMachineFilter] = useState("TODAS");
+  const [machineFilter, setMachineFilter] = useState(defaultMachineFilter ?? "TODAS");
+
+  useEffect(() => {
+    if (defaultMachineFilter !== undefined) {
+      setMachineFilter(defaultMachineFilter);
+    }
+  }, [defaultMachineFilter]);
+
+  // Modais de ações em massa e imposição
+  const [bulkDeleteDialogOpen, setBulkDeleteDialogOpen] = useState(false);
+  const [bulkCreateDialogOpen, setBulkCreateDialogOpen] = useState(false);
+  const [label70x20DialogOpen, setLabel70x20DialogOpen] = useState(false);
+
+  const bulkDeleteMutation = useBulkDeleteStockItems();
 
   // Ordenação e Seleção de Linhas
   const [sorting, setSorting] = useState<SortingState>([
@@ -160,6 +195,37 @@ export function StockDataTable({
     table.resetRowSelection();
   }
 
+  async function handleConfirmBulkDelete() {
+    if (selectedItems.length === 0) return;
+    try {
+      const ids = selectedItems.map((item) => item.id);
+      await bulkDeleteMutation.mutateAsync(ids);
+      table.resetRowSelection();
+      setBulkDeleteDialogOpen(false);
+    } catch {
+      // Toast já tratado no hook
+    }
+  }
+
+  async function handleExportExcel() {
+    try {
+      await downloadStockExcel({
+        category: categoryFilter !== "TODOS" ? categoryFilter : undefined,
+        machineId: machineFilter !== "TODAS" ? machineFilter : undefined,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao exportar planilha Excel");
+    }
+  }
+
+  function handlePrint70x20() {
+    if (selectedItems.length === 0) {
+      toast.info("Selecione ao menos 1 material para gerar as etiquetas 70x20mm.");
+      return;
+    }
+    setLabel70x20DialogOpen(true);
+  }
+
   function toggleCategoryCollapse(cat: string) {
     setCollapsedCategories((prev) => ({
       ...prev,
@@ -206,6 +272,11 @@ export function StockDataTable({
         onExportSelected={handleExportSelected}
         onClearSelection={handleClearSelection}
         onPrintLabels={onPrintLabels}
+        onDeleteSelected={() => setBulkDeleteDialogOpen(true)}
+        onOpenBulkCreate={() => setBulkCreateDialogOpen(true)}
+        onExportExcel={handleExportExcel}
+        onPrint70x20Labels={handlePrint70x20}
+        canManageStock={canManageStock}
       />
 
       {/* Visualização de Tabela */}
@@ -430,6 +501,47 @@ export function StockDataTable({
           </div>
         </div>
       )}
+
+      {/* Modal de Exclusão em Massa */}
+      <AlertDialog open={bulkDeleteDialogOpen} onOpenChange={setBulkDeleteDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir {selectedItems.length} materiais selecionados?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esta ação removerá permanentemente os {selectedItems.length} itens de estoque
+              selecionados, incluindo todo o histórico de rolos, movimentações e vínculos
+              com máquinas. Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={bulkDeleteMutation.isPending}>
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmBulkDelete}
+              disabled={bulkDeleteMutation.isPending}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {bulkDeleteMutation.isPending ? "Excluindo..." : "Confirmar Exclusão"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Modal de Criação em Massa */}
+      <BulkCreateMaterialsDialog
+        open={bulkCreateDialogOpen}
+        onOpenChange={setBulkCreateDialogOpen}
+        defaultMachineId={defaultMachineId}
+        defaultMachineName={defaultMachineName}
+      />
+
+      {/* Modal de Imposição de Etiquetas 70x20mm */}
+      <Label70x20ImpositionDialog
+        open={label70x20DialogOpen}
+        onOpenChange={setLabel70x20DialogOpen}
+        selectedItems={selectedItems}
+      />
     </div>
   );
 }

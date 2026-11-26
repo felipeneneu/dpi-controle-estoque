@@ -215,13 +215,29 @@ function ensureTargetLayer(doc, layerName) {
     // Desbloquear e tornar visível toda a hierarquia
     unlockLayerChain(layer);
 
-    // Limpar itens anteriores dessa camada de marcas
-    for (var i = layer.pageItems.length - 1; i >= 0; i--) {
-        try { layer.pageItems[i].locked = false; } catch (eL) {}
-        try { layer.pageItems[i].remove(); } catch (eR) {}
-    }
+    var oldGuidesLocked = false;
+    try {
+        oldGuidesLocked = doc.guidesLocked;
+        if (oldGuidesLocked) doc.guidesLocked = false;
+    } catch (eGL1) {}
 
-    layer.zOrder(ZOrderMethod.BRINGTOFRONT);
+    // Limpar itens anteriores dessa camada de marcas
+    try {
+        for (var i = layer.pageItems.length - 1; i >= 0; i--) {
+            try { layer.pageItems[i].locked = false; } catch (eL) {}
+            try { layer.pageItems[i].remove(); } catch (eR) {}
+        }
+    } catch (eClean) {}
+
+    try {
+        if (oldGuidesLocked) doc.guidesLocked = true;
+    } catch (eGL2) {}
+
+    try {
+        if (doc.layers.length > 1 && doc.layers[0] !== layer) {
+            layer.zOrder(ZOrderMethod.BRINGTOFRONT);
+        }
+    } catch (eZO) {}
     return layer;
 }
 
@@ -236,6 +252,59 @@ function getRegistrationColor(doc) {
         c.black = 100;
         return c;
     }
+}
+
+function getOrCreateSpotColor(doc, spotName, c, m, y, k) {
+    try {
+        var spot = doc.spots.getByName(spotName);
+        var sc = new SpotColor();
+        sc.spot = spot;
+        sc.tint = 100;
+        return sc;
+    } catch (eNotFound) {
+        try {
+            var newSpot = doc.spots.add();
+            newSpot.name = spotName;
+            newSpot.colorType = ColorModel.SPOT;
+            var cmyk = new CMYKColor();
+            cmyk.cyan = c;
+            cmyk.magenta = m;
+            cmyk.yellow = y;
+            cmyk.black = k;
+            newSpot.color = cmyk;
+            var sc2 = new SpotColor();
+            sc2.spot = newSpot;
+            sc2.tint = 100;
+            return sc2;
+        } catch (eAdd) {
+            return getCmykColor(c, m, y, k);
+        }
+    }
+}
+
+function parseBleedPt(opt, mm2pt) {
+    var b = { top: 0, bottom: 0, left: 0, right: 0 };
+    if (!opt) return b;
+    if (opt.bleed && typeof opt.bleed === "object") {
+        var t = parseFloat(opt.bleed.top);
+        var bot = parseFloat(opt.bleed.bottom);
+        var l = parseFloat(opt.bleed.left);
+        var r = parseFloat(opt.bleed.right);
+        if (isFinite(t) && t > 0) b.top = t * mm2pt;
+        if (isFinite(bot) && bot > 0) b.bottom = bot * mm2pt;
+        if (isFinite(l) && l > 0) b.left = l * mm2pt;
+        if (isFinite(r) && r > 0) b.right = r * mm2pt;
+    } else if (opt.bleedMm !== undefined) {
+        var val = parseFloat(opt.bleedMm);
+        if (isFinite(val) && val > 0) {
+            var valPt = val * mm2pt;
+            b.top = valPt;
+            b.bottom = valPt;
+            b.left = valPt;
+            b.right = valPt;
+        }
+    }
+    return b;
 }
 
 function getCmykColor(c, m, y, k) {
@@ -298,24 +367,25 @@ function drawPrepsSmartMarks(planJson, optionsJson) {
         var markLengthPt = (opt.markLengthPt !== undefined && isFinite(opt.markLengthPt)) ? opt.markLengthPt : (18.0);
         var strokeWidthPt = (opt.strokeWidthPt !== undefined && isFinite(opt.strokeWidthPt)) ? opt.strokeWidthPt : (0.25);
         var outsideOnly = (opt.outsideOnly !== undefined) ? opt.outsideOnly : true;
-        var bleedPt = (opt.bleedMm !== undefined && isFinite(opt.bleedMm) && opt.bleedMm > 0) ? (opt.bleedMm * mm2pt) : 0;
-        var marksType = opt.marksType || "preps_sample_group"; // "none" | "preps_sample_group" | "preps_cropmarks" | "moldura"
+        var bleed = parseBleedPt(opt, mm2pt);
+        var marksType = opt.marksType || "preps_sample_group";
+        var isTrimMode = (opt.artSizeMode !== "bleed"); // Padrão Preps: dimensão nominal informada é o TrimBox
 
         // 1. Guias de TrimBox (se habilitado)
         if (opt.drawTrimBoxGuides) {
             var trimLayer = ensureTargetLayer(doc, "Guias_TrimBox");
-            drawTrimBoxGuides(plan, trimLayer, originX, originY, mm2pt, bleedPt);
+            drawTrimBoxGuides(plan, trimLayer, originX, originY, mm2pt, bleed, isTrimMode);
         }
 
         // 2. Marcas de Corte (Cropmarks)
         if (marksType === "preps_sample_group" || marksType === "preps_cropmarks") {
             var cropLayer = ensureTargetLayer(doc, "Marcas_Corte");
-            drawCropMarksPreps(plan, cropLayer, originX, originY, mm2pt, bleedPt, markOffsetPt, markLengthPt, strokeWidthPt, outsideOnly, regColor);
+            drawCropMarksPreps(plan, cropLayer, originX, originY, mm2pt, bleed, markOffsetPt, markLengthPt, strokeWidthPt, outsideOnly, regColor, isTrimMode);
         }
 
-        // 2b. Marcas Mimaki FineCut (Tipo 1 / FCRM)
-        if (marksType === "mimaki_finecut" || marksType === "mimaki_fcrm") {
-            drawMimakiFineCutMarks(plan, doc, opt, originX, originY, mm2pt, regColor);
+        // 2b. Marcas Mimaki FineCut (Todas as variantes)
+        if (marksType.indexOf("mimaki_") === 0 || marksType === "moldura") {
+            drawMimakiAllMarks(plan, doc, opt, originX, originY, mm2pt, regColor);
         }
 
         // 3. Slugline (Sample Group)
@@ -327,7 +397,7 @@ function drawPrepsSmartMarks(planJson, optionsJson) {
         // 4. ColorBar (Sample Group)
         if (marksType === "preps_sample_group" && opt.drawColorBar !== false) {
             var colorBarLayer = ensureTargetLayer(doc, "Marcas_ColorBar");
-            drawPrepsColorBar(plan, colorBarLayer, originX, originY, sheetW, mm2pt);
+            drawPrepsColorBar(plan, colorBarLayer, originX, originY, sheetW, mm2pt, opt);
         }
 
         app.redraw();
@@ -339,7 +409,7 @@ function drawPrepsSmartMarks(planJson, optionsJson) {
 
 // ── 1. Guias de TrimBox ────────────────────────────────────────────
 
-function drawTrimBoxGuides(plan, layer, originX, originY, mm2pt, bleedPt) {
+function drawTrimBoxGuides(plan, layer, originX, originY, mm2pt, bleed, isTrimMode) {
     layer.printable = false; // Bloqueado para impressão: estritamente para visualização na prancheta
     for (var i = 0; i < plan.placements.length; i++) {
         var p = plan.placements[i];
@@ -348,11 +418,10 @@ function drawTrimBoxGuides(plan, layer, originX, originY, mm2pt, bleedPt) {
         var cellW = p.widthMm * mm2pt;
         var cellH = p.heightMm * mm2pt;
 
-        // Se houver sangria, o TrimBox fica inset pela sangria
-        var trimLeft = cellLeft + bleedPt;
-        var trimTop = cellTop - bleedPt;
-        var trimW = Math.max(0.1, cellW - (2 * bleedPt));
-        var trimH = Math.max(0.1, cellH - (2 * bleedPt));
+        var trimLeft = isTrimMode ? cellLeft : (cellLeft + bleed.left);
+        var trimTop = isTrimMode ? cellTop : (cellTop - bleed.top);
+        var trimW = isTrimMode ? cellW : Math.max(0.1, cellW - (bleed.left + bleed.right));
+        var trimH = isTrimMode ? cellH : Math.max(0.1, cellH - (bleed.top + bleed.bottom));
 
         var guideRect = layer.pathItems.rectangle(trimTop, trimLeft, trimW, trimH);
         guideRect.filled = false;
@@ -365,51 +434,59 @@ function drawTrimBoxGuides(plan, layer, originX, originY, mm2pt, bleedPt) {
 
 // ── 2. Preps SmartCropMarks ────────────────────────────────────────
 
-function drawCropMarksPreps(plan, layer, originX, originY, mm2pt, bleedPt, offsetPt, lengthPt, strokePt, outsideOnly, regColor) {
+function drawCropMarksPreps(plan, layer, originX, originY, mm2pt, bleed, offsetPt, lengthPt, strokePt, outsideOnly, regColor, isTrimMode) {
     var placements = plan.placements;
-    if (placements.length === 0) return;
+    if (!placements || placements.length === 0) return;
 
-    var gridCols = (plan.grid && plan.grid.cols) ? plan.grid.cols : 1;
-    var gridRows = (plan.grid && plan.grid.rows) ? plan.grid.rows : 1;
-    var gapMm = (plan.grid && plan.grid.gapMm !== undefined) ? plan.grid.gapMm : 0;
-    var isCorteSeco = gapMm <= 0.05;
+    // Bounding box global de todo o conteúdo gráfico imposto (BleedBox perimetral da grade)
+    var minX = 1e300, maxX = -1e300, maxTop = -1e300, minBottom = 1e300;
 
-    if (isCorteSeco) {
-        // ── CORTE SECO (Corte Compartilhado / Flush Cut) ──
-        // Em corte seco, o corte passa direto pela folha.
-        // As marcas são geradas EXCLUSIVAMENTE no perímetro externo da grade,
-        // alinhadas com cada linha de corte vertical e horizontal.
-        // Nenhuma marca passa por cima das artes nem se duplica!
-        var xCutMap = {};
-        var yCutMap = {};
-        var minX = 1e300, maxX = -1e300, maxTop = -1e300, minBottom = 1e300;
+    // Mapas de linhas de corte reais (TrimBox) únicas
+    var xCutMap = {};
+    var yCutMap = {};
 
-        for (var i = 0; i < placements.length; i++) {
-            var p = placements[i];
-            var cL = originX + (p.xMm * mm2pt);
-            var cT = originY - (p.yMm * mm2pt);
-            var cW = p.widthMm * mm2pt;
-            var cH = p.heightMm * mm2pt;
-            var cR = cL + cW;
-            var cB = cT - cH;
+    for (var i = 0; i < placements.length; i++) {
+        var p = placements[i];
+        var cellLeft = originX + (p.xMm * mm2pt);
+        var cellTop = originY - (p.yMm * mm2pt);
+        var cellW = p.widthMm * mm2pt;
+        var cellH = p.heightMm * mm2pt;
 
-            if (cL < minX) minX = cL;
-            if (cR > maxX) maxX = cR;
-            if (cT > maxTop) maxTop = cT;
-            if (cB < minBottom) minBottom = cB;
+        var trimLeft = isTrimMode ? cellLeft : (cellLeft + bleed.left);
+        var trimRight = isTrimMode ? (cellLeft + cellW) : (cellLeft + cellW - bleed.right);
+        var trimTop = isTrimMode ? cellTop : (cellTop - bleed.top);
+        var trimBottom = isTrimMode ? (cellTop - cellH) : (cellTop - cellH + bleed.bottom);
 
-            var keyL = (Math.round(cL * 10) / 10).toFixed(1);
-            var keyR = (Math.round(cR * 10) / 10).toFixed(1);
-            var keyT = (Math.round(cT * 10) / 10).toFixed(1);
-            var keyB = (Math.round(cB * 10) / 10).toFixed(1);
+        var bleedBoxLeft = isTrimMode ? (trimLeft - bleed.left) : cellLeft;
+        var bleedBoxRight = isTrimMode ? (trimRight + bleed.right) : (cellLeft + cellW);
+        var bleedBoxTop = isTrimMode ? (trimTop + bleed.top) : cellTop;
+        var bleedBoxBottom = isTrimMode ? (trimBottom - bleed.bottom) : (cellTop - cellH);
 
-            xCutMap[keyL] = cL;
-            xCutMap[keyR] = cR;
-            yCutMap[keyT] = cT;
-            yCutMap[keyB] = cB;
-        }
+        if (bleedBoxLeft < minX) minX = bleedBoxLeft;
+        if (bleedBoxRight > maxX) maxX = bleedBoxRight;
+        if (bleedBoxTop > maxTop) maxTop = bleedBoxTop;
+        if (bleedBoxBottom < minBottom) minBottom = bleedBoxBottom;
 
-        // Marcas verticais externas (no topo e na base de cada coluna/corte vertical)
+        // Chave com 1 casa decimal para agrupar linhas colineares / compartilhadas (corte seco)
+        var keyL = (Math.round(trimLeft * 10) / 10).toFixed(1);
+        var keyR = (Math.round(trimRight * 10) / 10).toFixed(1);
+        var keyT = (Math.round(trimTop * 10) / 10).toFixed(1);
+        var keyB = (Math.round(trimBottom * 10) / 10).toFixed(1);
+
+        xCutMap[keyL] = trimLeft;
+        xCutMap[keyR] = trimRight;
+        yCutMap[keyT] = trimTop;
+        yCutMap[keyB] = trimBottom;
+    }
+
+    if (outsideOnly) {
+        // ── Preps SmartCropMarks Perimetrais (Padrão Indústria / Kodak Preps 9) ──
+        // As marcas são geradas no perímetro externo da folha/grade, iniciando FORA do BleedBox
+        // perimetral da grade e apontando com precisão absoluta para cada linha de corte TrimBox.
+
+        // Marcas verticais externas (alinhadas a cada corte vertical cutX do TrimBox)
+        // No topo: inicia fora da grade (maxTop + offsetPt) e sobe lengthPt
+        // Na base: inicia fora da grade (minBottom - offsetPt) e desce lengthPt
         for (var kx in xCutMap) {
             if (!xCutMap.hasOwnProperty(kx)) continue;
             var cutX = xCutMap[kx];
@@ -417,55 +494,49 @@ function drawCropMarksPreps(plan, layer, originX, originY, mm2pt, bleedPt, offse
             drawMarkLine(layer, cutX, minBottom - offsetPt, cutX, minBottom - offsetPt - lengthPt, regColor, strokePt);
         }
 
-        // Marcas horizontais externas (na esquerda e direita de cada linha/corte horizontal)
+        // Marcas horizontais externas (alinhadas a cada corte horizontal cutY do TrimBox)
+        // Na esquerda: inicia fora da grade (minX - offsetPt) e vai à esquerda lengthPt
+        // Na direita: inicia fora da grade (maxX + offsetPt) e vai à direita lengthPt
         for (var ky in yCutMap) {
             if (!yCutMap.hasOwnProperty(ky)) continue;
             var cutY = yCutMap[ky];
             drawMarkLine(layer, minX - offsetPt - lengthPt, cutY, minX - offsetPt, cutY, regColor, strokePt);
             drawMarkLine(layer, maxX + offsetPt, cutY, maxX + offsetPt + lengthPt, cutY, regColor, strokePt);
         }
+    } else {
+        // ── Marcas nos 4 Cantos de Cada Pose Individual (TrimBox Corner Marks) ──
+        for (var j = 0; j < placements.length; j++) {
+            var pj = placements[j];
+            var cL = originX + (pj.xMm * mm2pt);
+            var cT = originY - (pj.yMm * mm2pt);
+            var cW = pj.widthMm * mm2pt;
+            var cH = pj.heightMm * mm2pt;
 
-        return;
-    }
+            var tL = isTrimMode ? cL : (cL + bleed.left);
+            var tR = isTrimMode ? (cL + cW) : (cL + cW - bleed.right);
+            var tT = isTrimMode ? cT : (cT - bleed.top);
+            var tB = isTrimMode ? (cT - cH) : (cT - cH + bleed.bottom);
 
-    // ── GRADE COM GAP (Com espaçamento entre poses) ──
-    for (var i = 0; i < placements.length; i++) {
-        var p = placements[i];
-        var col = p.col !== undefined ? p.col : 0;
-        var row = p.row !== undefined ? p.row : 0;
+            // Top-Left: linha H aponta para tT iniciando fora do BleedBox esquerdo
+            drawMarkLine(layer, tL - (bleed.left + offsetPt + lengthPt), tT, tL - (bleed.left + offsetPt), tT, regColor, strokePt);
+            // Top-Left: linha V aponta para tL iniciando fora do BleedBox superior
+            drawMarkLine(layer, tL, tT + (bleed.top + offsetPt + lengthPt), tL, tT + (bleed.top + offsetPt), regColor, strokePt);
 
-        var isLeftEdge = (col === 0);
-        var isRightEdge = (col === gridCols - 1);
-        var isTopEdge = (row === 0);
-        var isBottomEdge = (row === gridRows - 1);
+            // Top-Right: linha H aponta para tT iniciando fora do BleedBox direito
+            drawMarkLine(layer, tR + (bleed.right + offsetPt), tT, tR + (bleed.right + offsetPt + lengthPt), tT, regColor, strokePt);
+            // Top-Right: linha V aponta para tR iniciando fora do BleedBox superior
+            drawMarkLine(layer, tR, tT + (bleed.top + offsetPt + lengthPt), tR, tT + (bleed.top + offsetPt), regColor, strokePt);
 
-        var cellLeft = originX + (p.xMm * mm2pt);
-        var cellTop = originY - (p.yMm * mm2pt);
-        var cellW = p.widthMm * mm2pt;
-        var cellH = p.heightMm * mm2pt;
+            // Bottom-Left: linha H aponta para tB iniciando fora do BleedBox esquerdo
+            drawMarkLine(layer, tL - (bleed.left + offsetPt + lengthPt), tB, tL - (bleed.left + offsetPt), tB, regColor, strokePt);
+            // Bottom-Left: linha V aponta para tL iniciando fora do BleedBox inferior
+            drawMarkLine(layer, tL, tB - (bleed.bottom + offsetPt), tL, tB - (bleed.bottom + offsetPt + lengthPt), regColor, strokePt);
 
-        var trimLeft = cellLeft + bleedPt;
-        var trimTop = cellTop - bleedPt;
-        var trimRight = cellLeft + cellW - bleedPt;
-        var trimBottom = cellTop - cellH + bleedPt;
-
-        var drawTL_H = !outsideOnly || isLeftEdge;
-        var drawTL_V = !outsideOnly || isTopEdge;
-        var drawTR_H = !outsideOnly || isRightEdge;
-        var drawTR_V = !outsideOnly || isTopEdge;
-        var drawBL_H = !outsideOnly || isLeftEdge;
-        var drawBL_V = !outsideOnly || isBottomEdge;
-        var drawBR_H = !outsideOnly || isRightEdge;
-        var drawBR_V = !outsideOnly || isBottomEdge;
-
-        if (drawTL_H) drawMarkLine(layer, trimLeft - offsetPt - lengthPt, trimTop, trimLeft - offsetPt, trimTop, regColor, strokePt);
-        if (drawTL_V) drawMarkLine(layer, trimLeft, trimTop + offsetPt + lengthPt, trimLeft, trimTop + offsetPt, regColor, strokePt);
-        if (drawTR_H) drawMarkLine(layer, trimRight + offsetPt, trimTop, trimRight + offsetPt + lengthPt, trimTop, regColor, strokePt);
-        if (drawTR_V) drawMarkLine(layer, trimRight, trimTop + offsetPt + lengthPt, trimRight, trimTop + offsetPt, regColor, strokePt);
-        if (drawBL_H) drawMarkLine(layer, trimLeft - offsetPt - lengthPt, trimBottom, trimLeft - offsetPt, trimBottom, regColor, strokePt);
-        if (drawBL_V) drawMarkLine(layer, trimLeft, trimBottom - offsetPt - lengthPt, trimLeft, trimBottom - offsetPt, regColor, strokePt);
-        if (drawBR_H) drawMarkLine(layer, trimRight + offsetPt, trimBottom, trimRight + offsetPt + lengthPt, trimBottom, regColor, strokePt);
-        if (drawBR_V) drawMarkLine(layer, trimRight, trimBottom - offsetPt - lengthPt, trimRight, trimBottom - offsetPt, regColor, strokePt);
+            // Bottom-Right: linha H aponta para tB iniciando fora do BleedBox direito
+            drawMarkLine(layer, tR + (bleed.right + offsetPt), tB, tR + (bleed.right + offsetPt + lengthPt), tB, regColor, strokePt);
+            // Bottom-Right: linha V aponta para tR iniciando fora do BleedBox inferior
+            drawMarkLine(layer, tR, tB - (bleed.bottom + offsetPt), tR, tB - (bleed.bottom + offsetPt + lengthPt), regColor, strokePt);
+        }
     }
 }
 
@@ -503,51 +574,30 @@ function drawPrepsSlugline(plan, doc, layer, originX, originY, sheetH, regColor)
     } catch (eSlug) {}
 }
 
-// ── 4. Preps ColorBar (Fiel ao Kodak Preps 9 colorbar.eps) ──────────
+// ── 4. Preps ColorBar (Fiel ao Kodak Preps 9 colorbar.eps / ColorBar.smk) ──
 
-function drawPrepsColorBar(plan, layer, originX, originY, sheetW, mm2pt) {
+function drawPrepsColorBar(plan, layer, originX, originY, sheetW, mm2pt, opt) {
     try {
         // Especificação original Kodak Preps 9 (colorbar.eps / ColorBar.smk):
-        // BoundingBox: 360 pt x 18 pt. Deslocamento: smartoffsety: -9 pt.
+        // BoundingBox de cada bloco: 360 pt x 18 pt.
+        // Posição vertical: topo da folha com recuo de 9 pt (smartoffsety: -9 pt)
+        // Largura dos patches: (360 - 8) / 26 = 13.53846 pt
+        // calibratedupmark: true -> Duplicating Mark com recuo lateral de 18 pt em cada margem
         var barW = 360.0;
         var barH = 18.0;
         var topY = originY - 9.0;
+        var marginX = 18.0; // Margem padrão das smartoffsetx / smartoffsetb do Preps 9
+
+        var isSingle = opt && opt.colorBarSingle === true;
+        var availW = sheetW - (2.0 * marginX);
+        var numBars = 1;
         var startX = originX + (sheetW - barW) / 2.0;
 
-        // Bloco inicial (cb_patch0x = 8 pt): Rótulos "PREPS" e "C M Y K"
-        var leadGroup = layer.groupItems.add();
-
-        try {
-            var tfPreps = leadGroup.textFrames.add();
-            tfPreps.contents = "PREPS";
-            tfPreps.left = startX + 0.75;
-            tfPreps.top = topY - (barH / 2.0) + 1.25;
-            var caP = tfPreps.textRange.characterAttributes;
-            caP.size = 2.0;
-            caP.fillColor = getCmykColor(0, 0, 0, 100);
-            caP.strokeColor = new NoColor();
-        } catch (eP) {}
-
-        try {
-            var addLetter = function(letterChar, col, xRel, yFromTop) {
-                var tf = leadGroup.textFrames.add();
-                tf.contents = letterChar;
-                tf.left = startX + xRel;
-                tf.top = topY - yFromTop;
-                var ca = tf.textRange.characterAttributes;
-                ca.size = 6.0;
-                ca.fillColor = col;
-                ca.strokeColor = new NoColor();
-            };
-            addLetter("C", getCmykColor(100, 0, 0, 0), 0.75, 2.0);
-            addLetter("M", getCmykColor(0, 100, 0, 0), 4.25, 2.0);
-            addLetter("Y", getCmykColor(0, 0, 100, 0), 0.75, 11.0);
-            addLetter("K", getCmykColor(0, 0, 0, 100), 4.25, 11.0);
-        } catch (eLetters) {}
-
-        // Os 26 patches idênticos ao Kodak Preps 9 (colorbar.eps)
-        var patchW = (360.0 - 8.0) / 26.0; // 13.5385 pt cada
-        var patchLeftStart = startX + 8.0;
+        if (!isSingle && availW >= barW) {
+            numBars = Math.floor(availW / barW);
+            var totalW = numBars * barW;
+            startX = originX + marginX + (availW - totalW) / 2.0;
+        }
 
         var patches = [
             // [C, M, Y, K, isStar]
@@ -579,55 +629,137 @@ function drawPrepsColorBar(plan, layer, originX, originY, sheetW, mm2pt) {
             [0, 0, 0, 100, true]         // 26: solid black star
         ];
 
-        for (var i = 0; i < patches.length; i++) {
-            var pData = patches[i];
-            var col = getCmykColor(pData[0], pData[1], pData[2], pData[3]);
-            var px = patchLeftStart + (i * patchW);
-            var isStar = pData[4];
+        var patchW = (360.0 - 8.0) / 26.0; // 13.5384615 pt
+        var deg2rad = Math.PI / 180.0;
 
-            if (!isStar) {
-                var rect = layer.pathItems.rectangle(topY, px, patchW, barH);
-                rect.stroked = false;
-                rect.filled = true;
-                rect.fillColor = col;
-            } else {
-                // Patch com estrela de resolução Siemens do Preps (36 fatias radiais / rosette)
-                var centerX = px + (patchW / 2.0);
-                var centerY = topY - (barH / 2.0);
-                var radius = Math.min(patchW, barH) * 0.44;
-                var slices = 36;
-                var angleStep = (2 * Math.PI) / slices;
+        for (var b = 0; b < numBars; b++) {
+            var curStartX = startX + (b * barW);
+            var barGroup = layer.groupItems.add();
+            barGroup.name = "Preps_ColorBar_" + (b + 1);
 
-                for (var s = 0; s < slices; s += 2) {
-                    var a1 = s * angleStep;
-                    var a2 = (s + 1) * angleStep;
-                    var x1 = centerX + radius * Math.cos(a1);
-                    var y1 = centerY + radius * Math.sin(a1);
-                    var x2 = centerX + radius * Math.cos(a2);
-                    var y2 = centerY + radius * Math.sin(a2);
+            // 1. Bloco inicial (8 pt): Rótulos "PREPS" e "C M Y K"
+            var leadGroup = barGroup.groupItems.add();
+            leadGroup.name = "Lead_Info";
 
-                    var wedge = layer.pathItems.add();
-                    wedge.setEntirePath([[centerX, centerY], [x1, y1], [x2, y2]]);
-                    wedge.closed = true;
-                    wedge.stroked = false;
-                    wedge.filled = true;
-                    wedge.fillColor = col;
+            // Texto "PREPS" (Helvetica 2 pt, centralizado verticalmente no offset -0.75 pt)
+            try {
+                var tfP = leadGroup.textFrames.pointText([curStartX + 0.75, topY - 9.75]);
+                tfP.contents = "PREPS";
+                var caP = tfP.textRange.characterAttributes;
+                caP.size = 2.0;
+                caP.fillColor = getCmykColor(0, 0, 0, 100);
+                caP.strokeColor = new NoColor();
+                try { caP.textFont = app.textFonts.getByName("Helvetica"); } catch(eH) {}
+            } catch (ePtP) {
+                try {
+                    var tfP2 = leadGroup.textFrames.add();
+                    tfP2.contents = "PREPS";
+                    tfP2.left = curStartX + 0.75;
+                    tfP2.top = topY - 8.25;
+                    var caP2 = tfP2.textRange.characterAttributes;
+                    caP2.size = 2.0;
+                    caP2.fillColor = getCmykColor(0, 0, 0, 100);
+                    caP2.strokeColor = new NoColor();
+                } catch(eP2) {}
+            }
+
+            // Letras condensadas "C", "M", "Y", "K" (Helvetica-Bold 8 pt, condensada 3.75 pt = 47%)
+            var addLeadLetter = function(letterChar, col, xRel, yBaseRel) {
+                try {
+                    var tfL = leadGroup.textFrames.pointText([curStartX + xRel, topY - yBaseRel]);
+                    tfL.contents = letterChar;
+                    var caL = tfL.textRange.characterAttributes;
+                    caL.size = 8.0;
+                    caL.horizontalScale = 47.0; // Condensação anamórfica fiel ao PostScript [3.75 0 0 8 0 0]
+                    caL.fillColor = col;
+                    caL.strokeColor = new NoColor();
+                    try { caL.textFont = app.textFonts.getByName("Helvetica-Bold"); } catch(eHB) {}
+                } catch (ePtL) {
+                    try {
+                        var tfL2 = leadGroup.textFrames.add();
+                        tfL2.contents = letterChar;
+                        tfL2.left = curStartX + xRel;
+                        tfL2.top = topY - (yBaseRel - 6.5);
+                        var caL2 = tfL2.textRange.characterAttributes;
+                        caL2.size = 7.0;
+                        caL2.horizontalScale = 50.0;
+                        caL2.fillColor = col;
+                        caL2.strokeColor = new NoColor();
+                    } catch(eL2) {}
+                }
+            };
+
+            addLeadLetter("C", getCmykColor(100, 0, 0, 0), 0.75, 7.0);
+            addLeadLetter("M", getCmykColor(0, 100, 0, 0), 4.25, 7.0);
+            addLeadLetter("Y", getCmykColor(0, 0, 100, 0), 0.75, 17.0);
+            addLeadLetter("K", getCmykColor(0, 0, 0, 100), 4.25, 17.0);
+
+            // 2. Os 26 patches idênticos ao Kodak Preps 9
+            var patchLeftStart = curStartX + 8.0;
+
+            for (var i = 0; i < patches.length; i++) {
+                var pData = patches[i];
+                var col = getCmykColor(pData[0], pData[1], pData[2], pData[3]);
+                var px = patchLeftStart + (i * patchW);
+                var isStar = pData[4];
+
+                if (!isStar) {
+                    var rect = barGroup.pathItems.rectangle(topY, px, patchW, barH);
+                    rect.stroked = false;
+                    rect.filled = true;
+                    rect.fillColor = col;
+                } else {
+                    // Patch com estrela Siemens (Roseta de 36 fatias, raio 72 pt com clipping retangular no patch)
+                    var starGroup = barGroup.groupItems.add();
+                    starGroup.name = "Patch_" + (i + 1) + "_Star";
+
+                    // Máscara de recorte do patch exato (13.54 x 18 pt)
+                    var clipRect = starGroup.pathItems.rectangle(topY, px, patchW, barH);
+                    clipRect.stroked = false;
+                    clipRect.filled = false;
+                    clipRect.clipping = true;
+
+                    var centerX = px + (patchW / 2.0);
+                    var centerY = topY - (barH / 2.0);
+                    var radius = 72.0; // 72 pt original do colorbar.eps
+
+                    for (var s = 0; s < 36; s++) {
+                        var a1 = (2.5 + (s * 10.0)) * deg2rad;
+                        var a2 = (7.5 + (s * 10.0)) * deg2rad;
+
+                        var x1 = centerX + radius * Math.sin(a1);
+                        var y1 = centerY + radius * Math.cos(a1);
+                        var x2 = centerX + radius * Math.sin(a2);
+                        var y2 = centerY + radius * Math.cos(a2);
+
+                        var wedge = starGroup.pathItems.add();
+                        wedge.setEntirePath([[centerX, centerY], [x1, y1], [x2, y2]]);
+                        wedge.closed = true;
+                        wedge.stroked = false;
+                        wedge.filled = true;
+                        wedge.fillColor = col;
+                    }
+
+                    try {
+                        clipRect.zOrder(ZOrderMethod.BRINGTOFRONT);
+                        starGroup.clipped = true;
+                    } catch(eClip) {}
                 }
             }
         }
     } catch (eBar) {}
 }
 
-// ── Marcas Mimaki FineCut (Tipo 1 / FCRM) ───────────────────────────
+// ── Marcas Mimaki FineCut (Todas as Variantes) ─────────────────────
 
-function drawMimakiFineCutMarks(plan, doc, opt, originX, originY, mm2pt, regColor) {
+function drawMimakiAllMarks(plan, doc, opt, originX, originY, mm2pt, regColor) {
     try {
         var markLayer = ensureTargetLayer(doc, "FC RegisterMark Layer");
         markLayer.printable = true;
 
         if (!plan.placements || plan.placements.length === 0) return;
 
-        // Bounding box da grade imposta (já centralizada/posicionada)
+        // Bounding box da grade imposta
         var minX = 1e300, maxX = -1e300, minY = 1e300, maxY = -1e300;
         for (var i = 0; i < plan.placements.length; i++) {
             var pl = plan.placements[i];
@@ -641,35 +773,44 @@ function drawMimakiFineCutMarks(plan, doc, opt, originX, originY, mm2pt, regColo
             if (py - ph < minY) minY = py - ph;
         }
 
-        // Parâmetros FineCut
-        var marginMm = (opt.marginMm !== undefined && isFinite(opt.marginMm) && opt.marginMm > 0) ? opt.marginMm : 5.0;
+        var marginMm = (opt.mimakiOffsetMm !== undefined && isFinite(opt.mimakiOffsetMm) && opt.mimakiOffsetMm >= 0) ? opt.mimakiOffsetMm : ((opt.marginMm !== undefined && isFinite(opt.marginMm) && opt.marginMm >= 0) ? opt.marginMm : 5.0);
         var marginPt = marginMm * mm2pt;
-        var markSizeMm = (opt.markLengthMm !== undefined && isFinite(opt.markLengthMm) && opt.markLengthMm > 0) ? opt.markLengthMm : 10.0;
+        var markSizeMm = (opt.mimakiMarkSizeMm !== undefined && isFinite(opt.mimakiMarkSizeMm) && opt.mimakiMarkSizeMm > 0) ? opt.mimakiMarkSizeMm : 10.0;
         var markSizePt = markSizeMm * mm2pt;
-        var strokeWidthMm = (opt.strokeWidthMm !== undefined && isFinite(opt.strokeWidthMm) && opt.strokeWidthMm > 0) ? opt.strokeWidthMm : 1.0;
+        var strokeWidthMm = (opt.mimakiStrokeMm !== undefined && isFinite(opt.mimakiStrokeMm) && opt.mimakiStrokeMm > 0) ? opt.mimakiStrokeMm : 1.0;
         var strokeWidthPt = strokeWidthMm * mm2pt;
-        var isFcrm = (opt.marksType === "mimaki_fcrm");
 
-        // Coordenadas dos 4 vértices externos (OutTombo Mimaki)
+        var marksType = opt.marksType || "mimaki_out_tombo";
+        var isRoundFill = opt.mimakiRoundFill === true || marksType === "mimaki_fcrm";
+        var addDirectionMark = opt.mimakiAddDirectionMark !== false;
+
+        // Cores spot oficiais Mimaki FineCut
+        var markColor = getOrCreateSpotColor(doc, "MimakiFCRM", 0, 0, 0, 100);
+        var roundColor = getOrCreateSpotColor(doc, "MimakiFCRMRnd", 0, 0, 0, 0);
+        var dirColor = getOrCreateSpotColor(doc, "MimakiFCRMDir", 0, 0, 0, 100);
+
+        // Coordenadas das 4 marcas (Top-Left, Top-Right, Bottom-Right, Bottom-Left)
+        // outerL/R/T/B delimitam o retângulo externo (grade + margem de segurança)
         var outerL = minX - marginPt;
         var outerR = maxX + marginPt;
         var outerT = maxY + marginPt;
         var outerB = minY - marginPt;
 
-        // Cor do traço Mimaki: Preto 100% ou Registration
-        var markColor = regColor || getCmykColor(0, 0, 0, 100);
-        var whiteColor = getCmykColor(0, 0, 0, 0);
-
-        // Helper para desenhar cantoneira L
-        function drawMimakiCorner(layer, vx, vy, hx, vy2, isOrigin) {
-            // Se FCRM: fundo branco quadrado para leitura do sensor óptico
-            if (isFcrm) {
-                var padSize = markSizePt + (4.0 * mm2pt);
-                var padLeft = (hx >= vx) ? (vx - 2.0 * mm2pt) : (vx - markSizePt - 2.0 * mm2pt);
-                var padTop = (vy2 <= vy) ? (vy + 2.0 * mm2pt) : (vy + markSizePt + 2.0 * mm2pt);
-                var pad = layer.pathItems.rectangle(padTop, padLeft, padSize, padSize);
+        // Fundo Branco de Contraste (RoundFill / MimakiFCRMRnd / RDG_WHITE)
+        // Posicionado 100% EXTERNO à arte, envolvendo as marcas nos 4 cantos
+        if (isRoundFill) {
+            var padExtra = 2.0 * mm2pt;
+            var padSize = markSizePt + padExtra;
+            var corners = [
+                [outerL - markSizePt - padExtra, outerT + markSizePt + padExtra], // TL
+                [outerR, outerT + markSizePt + padExtra],                         // TR
+                [outerR, outerB],                                                 // BR
+                [outerL - markSizePt - padExtra, outerB]                          // BL (Origin)
+            ];
+            for (var c = 0; c < corners.length; c++) {
+                var pad = markLayer.pathItems.rectangle(corners[c][1], corners[c][0], padSize, padSize);
                 pad.filled = true;
-                pad.fillColor = whiteColor;
+                pad.fillColor = roundColor;
                 pad.stroked = false;
                 try {
                     var tPad = pad.tags.add();
@@ -677,59 +818,164 @@ function drawMimakiFineCutMarks(plan, doc, opt, originX, originY, mm2pt, regColo
                     tPad.value = "MimakiFCRMRnd";
                 } catch (eTP) {}
             }
-
-            // Cantoneira L
-            var lPath = layer.pathItems.add();
-            lPath.setEntirePath([[hx, vy], [vx, vy], [vx, vy2]]);
-            lPath.closed = false;
-            lPath.stroked = true;
-            lPath.strokeWidth = strokeWidthPt;
-            lPath.strokeColor = markColor;
-            lPath.filled = false;
-
-            // Tags nativas Mimaki FineCut
-            try {
-                var tTombo = lPath.tags.add();
-                tTombo.name = "MimakiFineCutTomboTag";
-                tTombo.value = isFcrm ? "MimakiFCRM" : "MimakiFineCutSquareTomboTag";
-            } catch (eTT) {}
-
-            // Marca de Direção de Impressão / Origem (AddMark no ponto de origem / C4)
-            if (isOrigin) {
-                var dirLen = 2.5 * mm2pt;
-                var dirLine = layer.pathItems.add();
-                dirLine.setEntirePath([[vx + markSizePt * 0.4, vy - dirLen], [vx + markSizePt * 0.4, vy]]);
-                dirLine.closed = false;
-                dirLine.stroked = true;
-                dirLine.strokeWidth = strokeWidthPt * 0.75;
-                dirLine.strokeColor = markColor;
-                dirLine.filled = false;
-                try {
-                    var tDir = dirLine.tags.add();
-                    tDir.name = "MimakiFineCutTomboTag";
-                    tDir.value = "MimakiFCRMDir";
-                } catch (eTD) {}
-            }
-            return lPath;
         }
 
-        // C1: Canto Superior Esquerdo (Top-Left)
-        // Linhas correm para a direita e para baixo
-        drawMimakiCorner(markLayer, outerL, outerT, outerL + markSizePt, outerT - markSizePt, false);
+        if (marksType === "mimaki_square_tombo") {
+            // ── SQUARE TOMBO (Zero-Margin para mesas de corte CF/CFX) ──
+            // Blocos quadrados posicionados 100% EXTERNOS à área da arte/margem
+            var squares = [
+                [outerL - markSizePt, outerT + markSizePt],       // TL: acima e à esquerda
+                [outerR, outerT + markSizePt],                    // TR: acima e à direita
+                [outerR, outerB],                                 // BR: abaixo e à direita
+                [outerL - markSizePt, outerB]                     // BL: abaixo e à esquerda (Origem)
+            ];
+            for (var s = 0; s < squares.length; s++) {
+                var sq = markLayer.pathItems.rectangle(squares[s][1], squares[s][0], markSizePt, markSizePt);
+                sq.filled = true;
+                sq.fillColor = markColor;
+                sq.stroked = false;
+                try {
+                    var tSq = sq.tags.add();
+                    tSq.name = "MimakiFineCutTomboTag";
+                    tSq.value = "MimakiFineCutSquareTomboTag";
+                } catch (eTS) {}
+            }
+        } else if (marksType === "mimaki_gravo_tombo") {
+            // ── GRAVO TOMBO (Cruzes de Registro CNC para fresadoras / routers) ──
+            // Centros das cruzes posicionados 100% FORA da área útil
+            var halfSize = markSizePt / 2.0;
+            var crossCenters = [
+                [outerL - halfSize, outerT + halfSize],
+                [outerR + halfSize, outerT + halfSize],
+                [outerR + halfSize, outerB - halfSize],
+                [outerL - halfSize, outerB - halfSize]
+            ];
+            for (var g = 0; g < crossCenters.length; g++) {
+                var cx = crossCenters[g][0];
+                var cy = crossCenters[g][1];
+                var hLine = markLayer.pathItems.add();
+                hLine.setEntirePath([[cx - halfSize, cy], [cx + halfSize, cy]]);
+                hLine.stroked = true;
+                hLine.strokeWidth = strokeWidthPt;
+                hLine.strokeColor = markColor;
+                hLine.filled = false;
 
-        // C2: Canto Superior Direito (Top-Right)
-        // Linhas correm para a esquerda e para baixo
-        drawMimakiCorner(markLayer, outerR, outerT, outerR - markSizePt, outerT - markSizePt, false);
+                var vLine = markLayer.pathItems.add();
+                vLine.setEntirePath([[cx, cy - halfSize], [cx, cy + halfSize]]);
+                vLine.stroked = true;
+                vLine.strokeWidth = strokeWidthPt;
+                vLine.strokeColor = markColor;
+                vLine.filled = false;
 
-        // C3: Canto Inferior Direito (Bottom-Right)
-        // Linhas correm para a esquerda e para cima
-        drawMimakiCorner(markLayer, outerR, outerB, outerR - markSizePt, outerB + markSizePt, false);
+                try {
+                    var tCr = hLine.tags.add();
+                    tCr.name = "MimakiFineCutTomboTag";
+                    tCr.value = "MimakiFineCutGravoTomboTag";
+                } catch (eTCr) {}
+            }
+        } else if (marksType === "mimaki_camera_dot") {
+            // ── CAMERA DOT (Fiduciais circulares para reconhecimento CCD) ──
+            // Círculos posicionados 100% FORA da área útil
+            var dotDia = markSizePt * 0.5; // diâmetro padrão 5mm
+            var dotRadius = dotDia / 2.0;
+            var dotCenters = [
+                [outerL - dotRadius, outerT + dotRadius],
+                [outerR + dotRadius, outerT + dotRadius],
+                [outerR + dotRadius, outerB - dotRadius],
+                [outerL - dotRadius, outerB - dotRadius]
+            ];
+            for (var d = 0; d < dotCenters.length; d++) {
+                var dcx = dotCenters[d][0];
+                var dcy = dotCenters[d][1];
+                var dot = markLayer.pathItems.ellipse(dcy + dotRadius, dcx - dotRadius, dotDia, dotDia);
+                dot.filled = true;
+                dot.fillColor = markColor;
+                dot.stroked = false;
+                try {
+                    var tDot = dot.tags.add();
+                    tDot.name = "MimakiFineCutTomboTag";
+                    tDot.value = "MimakiFineCutCameraDotTag";
+                } catch (eTDot) {}
+            }
+        } else if (marksType === "mimaki_in_tombo") {
+            // ── IN-TOMBO (Tipo 2: Cantoneiras L orientadas com margem) ──
+            function drawInCorner(vx, vy, hx, vy2) {
+                var pth = markLayer.pathItems.add();
+                pth.setEntirePath([[hx, vy], [vx, vy], [vx, vy2]]);
+                pth.closed = false;
+                pth.stroked = true;
+                pth.strokeWidth = strokeWidthPt;
+                pth.strokeColor = markColor;
+                pth.filled = false;
+                try {
+                    var tIn = pth.tags.add();
+                    tIn.name = "MimakiFineCutTomboTag";
+                    tIn.value = "MimakiFineCutInTomboTag";
+                } catch (eTI) {}
+                return pth;
+            }
+            // Cantoneiras iniciando fora da arte
+            drawInCorner(outerL - markSizePt, outerT + markSizePt, outerL, outerT);
+            drawInCorner(outerR + markSizePt, outerT + markSizePt, outerR, outerT);
+            drawInCorner(outerR + markSizePt, outerB - markSizePt, outerR, outerB);
+            drawInCorner(outerL - markSizePt, outerB - markSizePt, outerL, outerB);
+        } else {
+            // ── OUT-TOMBO (Tipo 1: Cantoneiras L externas padrão Mimaki FineCut) ──
+            // Vértices nos 4 cantos da margem com hastes apontando 100% para FORA da arte
+            function drawOutCorner(vx, vy, hx, vy2) {
+                var pth = markLayer.pathItems.add();
+                pth.setEntirePath([[hx, vy], [vx, vy], [vx, vy2]]);
+                pth.closed = false;
+                pth.stroked = true;
+                pth.strokeWidth = strokeWidthPt;
+                pth.strokeColor = markColor;
+                pth.filled = false;
+                try {
+                    var tOut = pth.tags.add();
+                    tOut.name = "MimakiFineCutTomboTag";
+                    tOut.value = isRoundFill ? "MimakiFCRM" : "MimakiFineCutSquareTomboTag";
+                } catch (eTO) {}
+                return pth;
+            }
+            // TL: vértice em (outerL, outerT); haste H vai para a esquerda (-X); haste V vai para cima (+Y)
+            drawOutCorner(outerL, outerT, outerL - markSizePt, outerT + markSizePt);
+            // TR: vértice em (outerR, outerT); haste H vai para a direita (+X); haste V vai para cima (+Y)
+            drawOutCorner(outerR, outerT, outerR + markSizePt, outerT + markSizePt);
+            // BR: vértice em (outerR, outerB); haste H vai para a direita (+X); haste V vai para baixo (-Y)
+            drawOutCorner(outerR, outerB, outerR + markSizePt, outerB - markSizePt);
+            // BL: vértice em (outerL, outerB); haste H vai para a esquerda (-X); haste V vai para baixo (-Y)
+            drawOutCorner(outerL, outerB, outerL - markSizePt, outerB - markSizePt);
+        }
 
-        // C4: Canto Inferior Esquerdo (Bottom-Left — Origem da Mimaki)
-        // Linhas correm para a direita e para cima
-        drawMimakiCorner(markLayer, outerL, outerB, outerL + markSizePt, outerB + markSizePt, true);
+        // Triângulo de Direção de Impressão / Alimentação (AddMark / MimakiFCRMDir)
+        // Posicionado no TOPO junto com as marcas de corte, sem tocar em nenhuma delas
+        if (addDirectionMark) {
+            var triBaseW = 4.0 * mm2pt;
+            var triH = 4.5 * mm2pt;
+            // X centralizado no topo entre outerL e outerR (livre das cantoneiras TL e TR)
+            var triBaseX = (outerL + outerR) / 2.0;
+            // Y no topo: base alinhada com outerT + 1.5mm (acima da arte, na mesma altura das marcas)
+            var triBaseY = outerT + (1.5 * mm2pt);
+            var triTipY = triBaseY + triH;
 
-        // Se opção de moldura retangular estiver ativa para FineCut
+            var dirTri = markLayer.pathItems.add();
+            dirTri.setEntirePath([
+                [triBaseX - (triBaseW / 2.0), triBaseY],
+                [triBaseX + (triBaseW / 2.0), triBaseY],
+                [triBaseX, triTipY]
+            ]);
+            dirTri.closed = true;
+            dirTri.stroked = false;
+            dirTri.filled = true;
+            dirTri.fillColor = dirColor;
+            try {
+                var tDir = dirTri.tags.add();
+                tDir.name = "MimakiFineCutTomboTag";
+                tDir.value = "MimakiFCRMDir";
+            } catch (eTD) {}
+        }
+
+        // Moldura Perimetral de Corte (MakeFrame / FC Frame Layer) se solicitada
         if (opt.shouldDrawFrame) {
             var frameLayer = ensureTargetLayer(doc, "FC Frame Layer");
             var frameRect = frameLayer.pathItems.rectangle(outerT, outerL, outerR - outerL, outerT - outerB);
@@ -745,6 +991,8 @@ function drawMimakiFineCutMarks(plan, doc, opt, originX, originY, mm2pt, regColo
         }
     } catch (eMimaki) {}
 }
+
+var drawMimakiFineCutMarks = drawMimakiAllMarks;
 
 // ── End Inlined marks.jsx ──
 // Rotina ExtendScript (ES3) do painel CEP: apenas operações de DOM do
@@ -785,7 +1033,7 @@ function applyComputedPlan(json, optionsArg) {
         }
 
         // Marcas Preps, Mimaki e/ou Guias de TrimBox
-        if (opt.marksType === "preps_sample_group" || opt.marksType === "preps_cropmarks" || opt.drawTrimBoxGuides || opt.marksType === "mimaki_finecut" || opt.marksType === "mimaki_fcrm") {
+        if (opt.marksType === "preps_sample_group" || opt.marksType === "preps_cropmarks" || opt.drawTrimBoxGuides || opt.marksType === "mimaki_finecut" || opt.marksType === "mimaki_fcrm" || (opt.marksType && opt.marksType.indexOf("mimaki_") === 0)) {
             drawPrepsSmartMarks(result, opt);
         }
 
@@ -822,6 +1070,72 @@ function getActiveArtboardBounds() {
 
 // ── Helpers de Medição e Máscaras de Recorte ────────────────────────
 
+var TECHNICAL_LAYER_NAMES = {
+    "Guias_TrimBox": true,
+    "Marcas_Corte": true,
+    "Marcas_Slugline": true,
+    "Marcas_ColorBar": true,
+    "Moldura_Registro": true,
+    "Moldura": true,
+    "FC RegisterMark Layer": true,
+    "FC Frame Layer": true
+};
+
+function isTechnicalItem(item) {
+    if (!item) return true;
+    try {
+        if (item.guides) return true; // Guia nativa do Illustrator
+    } catch (eG) {}
+    try {
+        if (item.hidden) return true; // Item oculto
+    } catch (eH) {}
+    try {
+        var lyr = item.layer;
+        if (lyr && lyr.name) {
+            if (TECHNICAL_LAYER_NAMES[lyr.name] === true) return true;
+            if (lyr.name.indexOf("Temp_GraficaOS_") === 0) return true;
+        }
+    } catch (eL) {}
+    return false;
+}
+
+function sanitizeSelection(rawSel) {
+    if (!rawSel || rawSel.length === 0) return [];
+    var safeItems = [];
+
+    // 1. Filtrar guias, itens ocultos e elementos de camadas técnicas do plugin
+    for (var i = 0; i < rawSel.length; i++) {
+        var it = rawSel[i];
+        if (isTechnicalItem(it)) continue;
+        safeItems.push(it);
+    }
+
+    if (safeItems.length <= 1) return safeItems;
+
+    // 2. De-duplicar hierarquia (se o pai/ancestral já está no array, remove o filho para não duplicar 2x)
+    var finalItems = [];
+    for (var j = 0; j < safeItems.length; j++) {
+        var candidate = safeItems[j];
+        var isChildOfAnother = false;
+        var curParent = candidate.parent;
+        while (curParent && curParent.typename !== "Layer" && curParent.typename !== "Document") {
+            for (var k = 0; k < safeItems.length; k++) {
+                if (k !== j && safeItems[k] === curParent) {
+                    isChildOfAnother = true;
+                    break;
+                }
+            }
+            if (isChildOfAnother) break;
+            curParent = curParent.parent;
+        }
+        if (!isChildOfAnother) {
+            finalItems.push(candidate);
+        }
+    }
+
+    return finalItems;
+}
+
 function isClippingItem(item) {
     if (!item) return false;
     try {
@@ -854,9 +1168,7 @@ function getClippingMask(group) {
 
 function getItemVisibleBounds(item) {
     if (!item) return null;
-    try {
-        if (item.guides || item.hidden) return null;
-    } catch (eg) {}
+    if (isTechnicalItem(item)) return null;
 
     // Grupo
     if (item.typename === "GroupItem") {
@@ -872,20 +1184,6 @@ function getItemVisibleBounds(item) {
                 if (mb) return mb;
             }
         }
-
-        // Tenta visibleBounds do grupo diretamente (calculado nativamente pelo Illustrator C++)
-        try {
-            var gvb = item.visibleBounds;
-            if (gvb && isFinite(gvb[0]) && isFinite(gvb[1]) && isFinite(gvb[2]) && isFinite(gvb[3])) {
-                var gl = Math.min(gvb[0], gvb[2]);
-                var gr = Math.max(gvb[0], gvb[2]);
-                var gt = Math.max(gvb[1], gvb[3]);
-                var gb = Math.min(gvb[1], gvb[3]);
-                if (gr > gl && gt > gb) {
-                    return [gl, gt, gr, gb];
-                }
-            }
-        } catch (eGVB) {}
 
         // Grupo comum ou fallback: união dos limites dos filhos
         var minL = 1e300, maxR = -1e300, maxT = -1e300, minB = 1e300;
@@ -905,25 +1203,27 @@ function getItemVisibleBounds(item) {
         if (hasValid) {
             return [minL, maxT, maxR, minB];
         }
+
+        // Fallback: geometricBounds nativo do grupo se filhos não retornaram
+        try {
+            var ggb = item.geometricBounds;
+            if (ggb && isFinite(ggb[0]) && isFinite(ggb[1]) && isFinite(ggb[2]) && isFinite(ggb[3])) {
+                var ggl = Math.min(ggb[0], ggb[2]);
+                var ggr = Math.max(ggb[0], ggb[2]);
+                var ggt = Math.max(ggb[1], ggb[3]);
+                var ggbVal = Math.min(ggb[1], ggb[3]);
+                if (ggr > ggl && ggt > ggbVal) {
+                    return [ggl, ggt, ggr, ggbVal];
+                }
+            }
+        } catch (eGGB) {}
+
         return null;
     }
 
     // Demais tipos (PathItem, CompoundPathItem, PlacedItem, RasterItem, TextFrame, PluginItem, etc.)
-    // Tenta visibleBounds primeiro (inclui traçado e suporta Placed/Raster)
-    try {
-        var vb = item.visibleBounds;
-        if (vb && isFinite(vb[0]) && isFinite(vb[1]) && isFinite(vb[2]) && isFinite(vb[3])) {
-            var l = Math.min(vb[0], vb[2]);
-            var r = Math.max(vb[0], vb[2]);
-            var t = Math.max(vb[1], vb[3]);
-            var b = Math.min(vb[1], vb[3]);
-            if (r > l && t > b) {
-                return [l, t, r, b];
-            }
-        }
-    } catch (eVB) {}
-
-    // Fallback: geometricBounds
+    // IMPORTANTE PARA GRÁFICA / CORTE: geometricBounds fornece o contorno real do vetor
+    // sem inflar com a espessura do traçado/CutContour (evita que 25×5mm vire 25.2×5.2mm).
     try {
         var gb = item.geometricBounds;
         if (gb && isFinite(gb[0]) && isFinite(gb[1]) && isFinite(gb[2]) && isFinite(gb[3])) {
@@ -936,6 +1236,20 @@ function getItemVisibleBounds(item) {
             }
         }
     } catch (eGB) {}
+
+    // Fallback: visibleBounds se geometricBounds não estiver disponível (ex: certos tipos de TextFrame/Raster)
+    try {
+        var vb = item.visibleBounds;
+        if (vb && isFinite(vb[0]) && isFinite(vb[1]) && isFinite(vb[2]) && isFinite(vb[3])) {
+            var vl = Math.min(vb[0], vb[2]);
+            var vr = Math.max(vb[0], vb[2]);
+            var vt = Math.max(vb[1], vb[3]);
+            var vbVal = Math.min(vb[1], vb[3]);
+            if (vr > vl && vt > vbVal) {
+                return [vl, vt, vr, vbVal];
+            }
+        }
+    } catch (eVB) {}
 
     return null;
 }
@@ -956,8 +1270,13 @@ function getSelectionBounds() {
     try {
         var d = app.activeDocument;
         if (!d) return '{"selection":false,"message":"Nenhum documento aberto."}';
-        var sel = d.selection;
-        if (!sel || sel.length === 0) return '{"selection":false,"message":"Nenhum objeto selecionado."}';
+        var rawSel = d.selection;
+        if (!rawSel || rawSel.length === 0) return '{"selection":false,"message":"Nenhum objeto selecionado."}';
+
+        var sel = sanitizeSelection(rawSel);
+        if (!sel || sel.length === 0) {
+            return '{"selection":false,"message":"Seleção contém apenas marcas/guias técnicas."}';
+        }
 
         var mm = 25.4 / 72.0;
         var minL = 1e300, maxR = -1e300, maxT = -1e300, minB = 1e300;
@@ -988,6 +1307,218 @@ function getSelectionBounds() {
         return '{"selection":true,"widthMm":' + wMm + ',"heightMm":' + hMm + '}';
     } catch (e) {
         return '{"selection":false,"message":"' + escapeJson(e.message) + '"}';
+    }
+}
+
+// ── Ajuste Automático das Dimensões da Prancheta Ativa ──────────────
+
+function setArtboardDimensions(wMm, hMm) {
+    try {
+        if (app.documents.length === 0) {
+            return '{"success":false,"message":"Nenhum documento aberto."}';
+        }
+        var w = parseFloat(wMm);
+        var h = parseFloat(hMm);
+        if (!isFinite(w) || !isFinite(h) || w <= 0 || h <= 0) {
+            return '{"success":false,"message":"Dimensões inválidas para a prancheta."}';
+        }
+        var doc = app.activeDocument;
+        var abIdx = doc.artboards.getActiveArtboardIndex();
+        var ab = doc.artboards[abIdx];
+        var rect = ab.artboardRect; // [left, top, right, bottom]
+        var left = rect[0];
+        var top = rect[1];
+        var mm2pt = 72.0 / 25.4;
+        var wPt = w * mm2pt;
+        var hPt = h * mm2pt;
+        ab.artboardRect = [left, top, left + wPt, top - hPt];
+        app.redraw();
+        return '{"success":true,"widthMm":' + w + ',"heightMm":' + h + ',"index":' + abIdx + ',"name":"' + escapeJson(ab.name) + '"}';
+    } catch (e) {
+        return '{"success":false,"message":"' + escapeJson(e.message) + '"}';
+    }
+}
+
+// ── Multiplicação Linear (Step & Repeat) ─────────────────────────────
+
+function applyLinearMultiplication(direction, countArg, gapMmArg, fitToSheetArg, teteBecheArg, shiftMmArg, insetMmArg, colmeiaArg) {
+    try {
+        if (app.documents.length === 0) {
+            return '{"success":false,"errorCode":"E_NO_DOC","message":"Nenhum documento aberto no Illustrator."}';
+        }
+        var doc = app.activeDocument;
+        var rawSel = doc.selection;
+        var sel = sanitizeSelection(rawSel);
+        if (!sel || sel.length === 0) {
+            return '{"success":false,"errorCode":"E_NO_SELECTION","message":"Selecione os objetos de arte para multiplicar."}';
+        }
+
+        var dir = (direction === "horizontal") ? "horizontal" : "vertical";
+        var gapMm = (gapMmArg !== undefined && isFinite(parseFloat(gapMmArg))) ? parseFloat(gapMmArg) : 0;
+        var count = parseInt(countArg, 10);
+        var fitToSheet = (fitToSheetArg === true || fitToSheetArg === "true");
+
+        var isTeteBeche = (teteBecheArg === true || teteBecheArg === "true");
+        var isColmeia = (colmeiaArg === true || colmeiaArg === "true");
+        var shiftMm = (shiftMmArg !== undefined && isFinite(parseFloat(shiftMmArg))) ? parseFloat(shiftMmArg) : 0;
+        var insetMm = (insetMmArg !== undefined && isFinite(parseFloat(insetMmArg))) ? parseFloat(insetMmArg) : 0;
+
+        var mm2pt = 72.0 / 25.4;
+        var gapPt = gapMm * mm2pt;
+        var shiftPt = shiftMm * mm2pt;
+        var insetPt = insetMm * mm2pt;
+
+        // Limites da seleção sanitizada
+        var minL = 1e300, maxR = -1e300, maxT = -1e300, minB = 1e300;
+        for (var i = 0; i < sel.length; i++) {
+            var b = getItemVisibleBounds(sel[i]);
+            if (b) {
+                if (b[0] < minL) minL = b[0];
+                if (b[1] > maxT) maxT = b[1];
+                if (b[2] > maxR) maxR = b[2];
+                if (b[3] < minB) minB = b[3];
+            }
+        }
+        var blockW = maxR - minL;
+        var blockH = maxT - minB;
+        if (blockW <= 0 || blockH <= 0) {
+            return '{"success":false,"errorCode":"E_INVALID_SIZE","message":"Tamanho da seleção inválido."}';
+        }
+
+        var stepDistX = Math.max(0.1, blockW - insetPt) + gapPt;
+        var stepDistY = Math.max(0.1, blockH - insetPt) + gapPt;
+
+        if (isColmeia) {
+            if (dir === "horizontal") {
+                stepDistX = (blockW + gapPt) * 0.8660254;
+            } else {
+                stepDistY = (blockH + gapPt) * 0.8660254;
+            }
+        }
+
+        // Se fitToSheet for verdadeiro, calcula automaticamente quantas cópias cabem na prancheta
+        if (fitToSheet || !isFinite(count) || count < 2) {
+            var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
+            var abRect = ab.artboardRect;
+            var abW = Math.abs(abRect[2] - abRect[0]);
+            var abH = Math.abs(abRect[1] - abRect[3]);
+
+            if (dir === "vertical") {
+                // Do topo atual da seleção até a base da prancheta
+                var currentTopOffset = Math.abs(abRect[1] - maxT);
+                var availableH = abH - currentTopOffset;
+                count = Math.floor((availableH + gapPt) / stepDistY);
+            } else {
+                // Da esquerda atual da seleção até a direita da prancheta
+                var currentLeftOffset = minL - abRect[0];
+                var availableW = abW - currentLeftOffset;
+                count = Math.floor((availableW + gapPt) / stepDistX);
+            }
+            if (count < 2) count = 2; // Ao menos 1 repetição além da pose original
+        }
+
+        app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
+
+        // Separar itens por camada
+        var layersList = [];
+        for (var si = 0; si < sel.length; si++) {
+            var sItem = sel[si];
+            try { sItem.locked = false; } catch (eSIL) {}
+            var lyr = sItem.layer;
+            unlockLayerChain(lyr);
+
+            var found = null;
+            for (var lk = 0; lk < layersList.length; lk++) {
+                if (layersList[lk].layer === lyr) {
+                    found = layersList[lk];
+                    break;
+                }
+            }
+            if (!found) {
+                found = { layer: lyr, items: [] };
+                layersList.push(found);
+            }
+            found.items.push(sItem);
+        }
+
+        var totalCreated = 0;
+        // step = 1 porque step = 0 é a pose original que já reside no documento
+        for (var step = 1; step < count; step++) {
+            var isOdd = (step % 2 === 1);
+            var rotate180 = (isTeteBeche && isOdd);
+
+            var deltaX = 0;
+            var deltaY = 0;
+
+            if (dir === "vertical") {
+                deltaY = -step * stepDistY;
+                if (rotate180) {
+                    deltaX = shiftPt; // Deslocamento transversal X nas poses invertidas
+                } else if (isColmeia && isOdd) {
+                    deltaX = (blockW + gapPt) / 2.0; // Deslocamento colmeia 50%
+                }
+            } else {
+                deltaX = step * stepDistX;
+                if (rotate180) {
+                    deltaY = shiftPt; // Deslocamento transversal Y nas poses invertidas
+                } else if (isColmeia && isOdd) {
+                    deltaY = (blockH + gapPt) / 2.0; // Deslocamento colmeia 50%
+                }
+            }
+
+            // Para rotação de 180° com preservação da geometria relativa de todos os itens do bloco,
+            // agrupa temporariamente antes de girar e distribuir
+            var tempGrp = null;
+            if (rotate180 && layersList.length > 0) {
+                tempGrp = layersList[0].layer.groupItems.add();
+            }
+
+            var dupItems = [];
+            for (var li = 0; li < layersList.length; li++) {
+                var lEntry = layersList[li];
+                unlockLayerChain(lEntry.layer);
+                for (var it = 0; it < lEntry.items.length; it++) {
+                    var origItm = lEntry.items[it];
+                    try {
+                        var targetContainer = rotate180 ? tempGrp : lEntry.layer;
+                        var dup = origItm.duplicate(targetContainer, ElementPlacement.PLACEATEND);
+                        dupItems.push({ item: dup, originalLayer: lEntry.layer });
+                        totalCreated++;
+                    } catch (eDup) {}
+                }
+            }
+
+            if (rotate180 && tempGrp) {
+                try {
+                    tempGrp.rotate(180, true, true, true, true, Transformation.CENTER);
+                } catch (eR) {}
+                tempGrp.translate(deltaX, deltaY);
+
+                // Devolver os itens rotacionados para suas camadas originais
+                for (var di = dupItems.length - 1; di >= 0; di--) {
+                    var dEntry = dupItems[di];
+                    try {
+                        dEntry.item.move(dEntry.originalLayer, ElementPlacement.PLACEATEND);
+                    } catch (eM) {}
+                }
+                try { tempGrp.remove(); } catch (eTR) {}
+            } else {
+                for (var di0 = 0; di0 < dupItems.length; di0++) {
+                    try {
+                        dupItems[di0].item.translate(deltaX, deltaY);
+                    } catch (eT) {}
+                }
+            }
+        }
+
+        app.redraw();
+        app.userInteractionLevel = UserInteractionLevel.DISPLAYALERTS;
+
+        var msgSuffix = isTeteBeche ? " com Tête-Bêche (180° intercalado)" : (isColmeia ? " com Colmeia Hexagonal" : "");
+        return '{"success":true,"copiesCreated":' + totalCreated + ',"totalSteps":' + count + ',"message":"Multiplicação ' + dir + msgSuffix + ' concluída (' + count + ' repetições)."}';
+    } catch (e) {
+        app.userInteractionLevel = UserInteractionLevel.DISPLAYALERTS;
+        return '{"success":false,"errorCode":"E_MULTIPLY","message":"' + escapeJson(e.message) + '"}';
     }
 }
 
@@ -1066,9 +1597,14 @@ function applyPlacementsToActiveDoc(plan, opt) {
         throw new Error("Nenhum documento aberto no Illustrator.");
     }
     var doc = app.activeDocument;
-    var sel = doc.selection;
-    if (!sel || sel.length === 0) {
+    var rawSel = doc.selection;
+    if (!rawSel || rawSel.length === 0) {
         throw new Error("Selecione um objeto na bancada antes de impor.");
+    }
+
+    var sel = sanitizeSelection(rawSel);
+    if (!sel || sel.length === 0) {
+        throw new Error("A seleção atual contém apenas guias ou marcas de imposições anteriores. Por favor, selecione a arte gráfica original.");
     }
 
     app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
@@ -1134,6 +1670,140 @@ function applyPlacementsToActiveDoc(plan, opt) {
         var originY = abRect[1];
         var abW = Math.abs(abRect[2] - abRect[0]);
         var abH = Math.abs(abRect[1] - abRect[3]);
+
+        // ── Ajuste de Geometria por Contorno (Colmeia / Hexagonal e Tête-Bêche com Encaixe) ──
+        if (plan.placements && plan.placements.length > 0 && opt) {
+            var isColmeiaCol = (opt.headFoot === "colmeia_col");
+            var isColmeiaRow = (opt.headFoot === "colmeia_row");
+            var isTeteCol = (opt.headFoot === "tete_beche_col");
+            var isTeteRow = (opt.headFoot === "tete_beche_row");
+            var nInsetMm = (opt.nestingInsetMm !== undefined && isFinite(opt.nestingInsetMm)) ? parseFloat(opt.nestingInsetMm) : 0;
+            var nShiftMm = (opt.nestingShiftMm !== undefined && isFinite(opt.nestingShiftMm)) ? parseFloat(opt.nestingShiftMm) : 0;
+
+            var refP = plan.placements[0];
+            var baseCellW = refP.widthMm;
+            var baseCellH = refP.heightMm;
+            var baseGapX = (plan.grid && plan.grid.gapXMm !== undefined) ? plan.grid.gapXMm : ((plan.grid && plan.grid.gapMm !== undefined) ? plan.grid.gapMm : 0);
+            var baseGapY = (plan.grid && plan.grid.gapYMm !== undefined) ? plan.grid.gapYMm : ((plan.grid && plan.grid.gapMm !== undefined) ? plan.grid.gapMm : baseGapX);
+
+            if (isColmeiaCol) {
+                var stepX = (baseCellW + baseGapX) * 0.8660254;
+                var stepY = baseCellH + baseGapY;
+                var staggerY = stepY / 2.0;
+                for (var ci = 0; ci < plan.placements.length; ci++) {
+                    var plc = plan.placements[ci];
+                    plc.xMm = plc.col * stepX;
+                    plc.yMm = plc.row * stepY + ((plc.col % 2 === 1) ? staggerY : 0);
+                }
+            } else if (isColmeiaRow) {
+                var stepX2 = baseCellW + baseGapX;
+                var stepY2 = (baseCellH + baseGapY) * 0.8660254;
+                var staggerX = stepX2 / 2.0;
+                for (var ri = 0; ri < plan.placements.length; ri++) {
+                    var plr = plan.placements[ri];
+                    plr.xMm = plr.col * stepX2 + ((plr.row % 2 === 1) ? staggerX : 0);
+                    plr.yMm = plr.row * stepY2;
+                }
+            } else if (isTeteCol && nInsetMm > 0) {
+                var effStepX = Math.max(0.1, baseCellW - nInsetMm) + baseGapX;
+                var effStepY = baseCellH + baseGapY;
+                for (var ti = 0; ti < plan.placements.length; ti++) {
+                    var plt = plan.placements[ti];
+                    plt.xMm = plt.col * effStepX;
+                    plt.yMm = plt.row * effStepY + ((plt.col % 2 === 1) ? nShiftMm : 0);
+                }
+            } else if (isTeteRow && nInsetMm > 0) {
+                var effStepX2 = baseCellW + baseGapX;
+                var effStepY2 = Math.max(0.1, baseCellH - nInsetMm) + baseGapY;
+                for (var tr = 0; tr < plan.placements.length; tr++) {
+                    var pltr = plan.placements[tr];
+                    pltr.xMm = pltr.col * effStepX2 + ((pltr.row % 2 === 1) ? nShiftMm : 0);
+                    pltr.yMm = pltr.row * effStepY2;
+                }
+            }
+        }
+
+        // Helpers de extensão de grade
+        function getPlacementsSpanX(plcList) {
+            if (!plcList || plcList.length === 0) return 0;
+            var minX = 1e300, maxX = -1e300;
+            for (var k = 0; k < plcList.length; k++) {
+                var x = plcList[k].xMm * mm2pt;
+                var w = plcList[k].widthMm * mm2pt;
+                if (x < minX) minX = x;
+                if (x + w > maxX) maxX = x + w;
+            }
+            return maxX - minX;
+        }
+
+        function getPlacementsSpanY(plcList) {
+            if (!plcList || plcList.length === 0) return 0;
+            var minY = 1e300, maxY = -1e300;
+            for (var k = 0; k < plcList.length; k++) {
+                var y = plcList[k].yMm * mm2pt;
+                var h = plcList[k].heightMm * mm2pt;
+                if (y < minY) minY = y;
+                if (y + h > maxY) maxY = y + h;
+            }
+            return maxY - minY;
+        }
+
+        // ── Encaixe Obrigatório na Prancheta Selecionada (A4, SRA3, etc.) ──
+        // Garante que a grade de peças + marcas caiba estritamente dentro da prancheta,
+        // eliminando colunas ou linhas excedentes se necessário
+        if (keepArtboard && plan.placements && plan.placements.length > 0) {
+            var markAllowanceX = 0;
+            var markAllowanceY = 0;
+
+            if (opt.marksType && (opt.marksType.indexOf("mimaki_") === 0 || opt.marksType === "moldura")) {
+                var mOffPt = (opt.mimakiOffsetPt !== undefined) ? opt.mimakiOffsetPt : ((opt.marginMm !== undefined) ? opt.marginMm * mm2pt : 5.0 * mm2pt);
+                var mSzPt = (opt.mimakiMarkSizeMm !== undefined) ? (opt.mimakiMarkSizeMm * mm2pt) : (10.0 * mm2pt);
+                var mPadPt = 2.0 * mm2pt;
+                var mDirH = 5.0 * mm2pt;
+                markAllowanceX = (mOffPt + mSzPt + mPadPt) * 2.0;
+                markAllowanceY = (mOffPt + mSzPt + mPadPt) + (mOffPt + mSzPt + mDirH + mPadPt);
+            } else if (opt.marksType === "preps_sample_group" || opt.marksType === "preps_cropmarks") {
+                var pOffPt = (opt.markOffsetPt !== undefined) ? opt.markOffsetPt : 9.0;
+                var pLenPt = (opt.markLengthPt !== undefined) ? opt.markLengthPt : 18.0;
+                markAllowanceX = (pOffPt + pLenPt + 3.0) * 2.0;
+                markAllowanceY = (pOffPt + pLenPt + (opt.marksType === "preps_sample_group" ? 36.0 : 4.0)) * 2.0;
+            }
+
+            var maxAllowedGridW = Math.max(0.1, abW - markAllowanceX);
+            var maxAllowedGridH = Math.max(0.1, abH - markAllowanceY);
+
+            // Reduz colunas até a grade de peças caber na largura disponível
+            while (getPlacementsSpanX(plan.placements) > maxAllowedGridW) {
+                var highestCol = -1;
+                for (var ci0 = 0; ci0 < plan.placements.length; ci0++) {
+                    if (plan.placements[ci0].col > highestCol) highestCol = plan.placements[ci0].col;
+                }
+                if (highestCol <= 0) break; // Resta apenas 1 coluna
+                var filteredCols = [];
+                for (var ci1 = 0; ci1 < plan.placements.length; ci1++) {
+                    if (plan.placements[ci1].col < highestCol) filteredCols.push(plan.placements[ci1]);
+                }
+                plan.placements = filteredCols;
+            }
+
+            // Reduz linhas até a grade de peças caber na altura disponível
+            while (getPlacementsSpanY(plan.placements) > maxAllowedGridH) {
+                var highestRow = -1;
+                for (var ri0 = 0; ri0 < plan.placements.length; ri0++) {
+                    if (plan.placements[ri0].row > highestRow) highestRow = plan.placements[ri0].row;
+                }
+                if (highestRow <= 0) break; // Resta apenas 1 linha
+                var filteredRows = [];
+                for (var ri1 = 0; ri1 < plan.placements.length; ri1++) {
+                    if (plan.placements[ri1].row < highestRow) filteredRows.push(plan.placements[ri1]);
+                }
+                plan.placements = filteredRows;
+            }
+
+            if (plan.grid) {
+                plan.grid.plannedUnits = plan.placements.length;
+            }
+        }
 
         // Centralização absoluta na prancheta ativa do Illustrator (ou alinhamento relativo para auto-ajuste)
         if (plan.placements && plan.placements.length > 0) {
@@ -1201,25 +1871,43 @@ function applyPlacementsToActiveDoc(plan, opt) {
                 for (var it = 0; it < itemsToDup.length; it++) {
                     var itm = itemsToDup[it];
                     try { itm.locked = false; } catch (eLD) {}
-                    itm.duplicate(subGroup, ElementPlacement.PLACEATEND);
+                    try {
+                        itm.duplicate(subGroup, ElementPlacement.PLACEATEND);
+                    } catch (eDup) {}
                 }
                 subPairs.push({ sub: subGroup, targetLayer: lEntry.layer });
             }
 
-            // Orientação Preps (Head to Head, Foot to Foot, Head to Foot)
+            // Orientação Preps / Tête-Bêche (Head to Head, Foot to Foot, Head to Foot, Foot to Head, Tête-Bêche Col/Row/Checker)
             var isHeadFootRotated = false;
-            if (opt && opt.headFoot === "head_to_head") {
+            if (opt && opt.headFoot === "tete_beche_col") {
+                if (p.col % 2 === 1) isHeadFootRotated = true;
+            } else if (opt && (opt.headFoot === "tete_beche_row" || opt.headFoot === "head_to_head")) {
                 if (p.row % 2 === 1) isHeadFootRotated = true;
+            } else if (opt && opt.headFoot === "tete_beche_checker") {
+                if ((p.col + p.row) % 2 === 1) isHeadFootRotated = true;
             } else if (opt && opt.headFoot === "foot_to_foot") {
                 if (p.row % 2 === 0) isHeadFootRotated = true;
+            } else if (opt && opt.headFoot === "foot_to_head") {
+                if (p.row % 2 === 1) isHeadFootRotated = true;
             }
 
-            var totalRot = 0;
+            // Kodak Preps Reference Page Orientation (Head Up, Head Right, Head Down, Head Left)
+            var baseRot = 0;
+            if (opt && opt.referenceOrientation) {
+                if (opt.referenceOrientation === "head_right") baseRot = -90;
+                else if (opt.referenceOrientation === "head_down") baseRot = 180;
+                else if (opt.referenceOrientation === "head_left") baseRot = 90;
+            }
+
+            var totalRot = baseRot;
             if (p.rotated) totalRot -= 90;
             if (isHeadFootRotated) totalRot += 180;
 
             if (totalRot !== 0) {
-                masterGroup.rotate(totalRot, true, true, true, true, Transformation.CENTER);
+                try {
+                    masterGroup.rotate(totalRot, true, true, true, true, Transformation.CENTER);
+                } catch (eRot) {}
             }
 
             // Centralizar a arte dentro da célula teórica respeitando limites visuais / máscaras de corte
@@ -1247,6 +1935,17 @@ function applyPlacementsToActiveDoc(plan, opt) {
 
             var desiredLeft = targetX - (off.visW - cellW) / 2.0;
             var desiredTop = targetY + (off.visH - cellH) / 2.0;
+
+            // Deslocamento transversal de encaixe Tête-Bêche (para encaixar faca especial no vão da cabeça/pé se não foi aplicado na grade)
+            if (isHeadFootRotated && opt && opt.nestingShiftMm && !(opt.nestingInsetMm > 0)) {
+                var shiftPt = opt.nestingShiftMm * mm2pt;
+                if (opt.headFoot === "tete_beche_col") {
+                    desiredTop += shiftPt; // Desloca Y nas colunas invertidas
+                } else if (opt.headFoot === "tete_beche_row" || opt.headFoot === "head_to_head") {
+                    desiredLeft += shiftPt; // Desloca X nas linhas invertidas
+                }
+            }
+
             masterGroup.left = desiredLeft + off.deltaLeft;
             masterGroup.top = desiredTop + off.deltaTop;
 
@@ -1258,11 +1957,13 @@ function applyPlacementsToActiveDoc(plan, opt) {
                 for (var pIdx = sub.pageItems.length - 1; pIdx >= 0; pIdx--) {
                     var pItem = sub.pageItems[pIdx];
                     try { pItem.locked = false; } catch (ePL) {}
-                    pItem.move(tLayer, ElementPlacement.PLACEATEND);
+                    try {
+                        pItem.move(tLayer, ElementPlacement.PLACEATEND);
+                    } catch (eMove) {}
                 }
             }
 
-            masterGroup.remove();
+            try { masterGroup.remove(); } catch (eRMG) {}
             geradas++;
         }
 
@@ -1290,7 +1991,9 @@ function applyPlacementsToActiveDoc(plan, opt) {
             }
         }
 
-        doc.views[0].zoom = 0.35;
+        try {
+            if (doc.views && doc.views.length > 0) doc.views[0].zoom = 0.35;
+        } catch (eZ) {}
         app.redraw();
 
     } finally {
@@ -1429,8 +2132,12 @@ function drawMolduraFrame(plan, optionsArg) {
         frameRect.strokeColor = strokeRgb;
     }
 
-    // Trazer camada para o topo
-    molduraLayer.zOrder(ZOrderMethod.BRINGTOFRONT);
+    // Trazer camada para o topo com proteção defensiva
+    try {
+        if (doc.layers.length > 1 && doc.layers[0] !== molduraLayer) {
+            molduraLayer.zOrder(ZOrderMethod.BRINGTOFRONT);
+        }
+    } catch (eZO) {}
 }
 
 // ── Auto-Ajuste da Prancheta (Fit Artboard to Content) ───────────────
@@ -1454,7 +2161,7 @@ function fitArtboardToContent(plan, opt) {
         }
 
         // 2. Prioridade: Se marcas Mimaki foram geradas, alinha no tamanho das marcas
-        if (!targetBounds && (opt.marksType === "mimaki_finecut" || opt.marksType === "mimaki_fcrm")) {
+        if (!targetBounds && (opt.marksType === "mimaki_finecut" || opt.marksType === "mimaki_fcrm" || (opt.marksType && opt.marksType.indexOf("mimaki_") === 0))) {
             var mimakiLayers = [];
             try { mimakiLayers.push(doc.layers.getByName("FC RegisterMark Layer")); } catch (eML1) {}
             try { mimakiLayers.push(doc.layers.getByName("FC Frame Layer")); } catch (eML2) {}
@@ -1555,16 +2262,123 @@ function escapeJson(str) {
     return str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "");
 }
 
+// ── Criação e Padronização de Camadas de Pré-Impressão ─────────────
+function createPrepressLayers() {
+    if (!app || app.documents.length === 0) {
+        return JSON.stringify({
+            success: false,
+            message: "Nenhum documento aberto no Illustrator. Abra ou crie um documento primeiro."
+        });
+    }
+
+    var doc = app.activeDocument;
+    var resultInfo = [];
+
+    function findLayerCaseInsensitive(name) {
+        var lower = name.toLowerCase();
+        for (var i = 0; i < doc.layers.length; i++) {
+            if (doc.layers[i].name.toLowerCase() === lower) {
+                return doc.layers[i];
+            }
+        }
+        return null;
+    }
+
+    var defaultLayer = null;
+    if (doc.layers.length === 1) {
+        var onlyL = doc.layers[0];
+        var lNameLower = onlyL.name.toLowerCase();
+        if (lNameLower === "camada 1" || lNameLower === "layer 1") {
+            defaultLayer = onlyL;
+        }
+    }
+
+    // 1. Camada BRANCO (base)
+    var brancoLayer = findLayerCaseInsensitive("branco");
+    if (!brancoLayer) {
+        brancoLayer = doc.layers.add();
+        brancoLayer.name = "Branco";
+        resultInfo.push("Camada Branco criada");
+    } else {
+        resultInfo.push("Camada Branco já existente");
+    }
+    brancoLayer.printable = true;
+    try {
+        var cBranco = new RGBColor();
+        cBranco.red = 0; cBranco.green = 200; cBranco.blue = 255;
+        brancoLayer.color = cBranco;
+    } catch (eCb) {}
+
+    // 2. Camada ARTE (meio)
+    var arteLayer = findLayerCaseInsensitive("arte");
+    if (!arteLayer) {
+        if (defaultLayer && defaultLayer !== brancoLayer) {
+            defaultLayer.name = "Arte";
+            arteLayer = defaultLayer;
+            resultInfo.push("Camada padrão renomeada para Arte");
+        } else {
+            arteLayer = doc.layers.add();
+            arteLayer.name = "Arte";
+            resultInfo.push("Camada Arte criada");
+        }
+    } else {
+        resultInfo.push("Camada Arte já existente");
+    }
+    arteLayer.printable = true;
+    try {
+        var cArte = new RGBColor();
+        cArte.red = 79; cArte.green = 128; cArte.blue = 255;
+        arteLayer.color = cArte;
+    } catch (eCa) {}
+
+    // 3. Camada FACA (topo, não exportável / não imprimível)
+    var facaLayer = findLayerCaseInsensitive("faca");
+    if (!facaLayer) {
+        facaLayer = doc.layers.add();
+        facaLayer.name = "Faca";
+        resultInfo.push("Camada Faca criada");
+    } else {
+        resultInfo.push("Camada Faca já existente");
+    }
+    facaLayer.printable = false; // NÃO EXPORTÁVEL / NÃO IMPRIMÍVEL
+    try {
+        var cFaca = new RGBColor();
+        cFaca.red = 255; cFaca.green = 0; cFaca.blue = 255;
+        facaLayer.color = cFaca;
+    } catch (eCf) {}
+
+    // 4. Garantir ordenação: Faca (topo) -> Arte (meio) -> Branco (base)
+    try {
+        facaLayer.move(doc, ElementPlacement.PLACEATBEGINNING);
+        arteLayer.move(facaLayer, ElementPlacement.PLACEAFTER);
+        brancoLayer.move(arteLayer, ElementPlacement.PLACEAFTER);
+    } catch (eOrder) {}
+
+    // 5. Ativar a camada Arte para o operador começar a desenhar
+    try {
+        doc.activeLayer = arteLayer;
+    } catch (eAct) {}
+
+    return JSON.stringify({
+        success: true,
+        message: "Camadas configuradas: Faca (não-imprimível), Arte e Branco.",
+        details: resultInfo
+    });
+}
+
 // Registrar listener de seleção na inicialização (best-effort)
 try { ensureSelectionEvents(); } catch (e) { /* se falhar, o painel lê na troca de aba/ação */ }
 
 // Exposição explícita no escopo global ExtendScript ($) para o CEP
 $.getActiveArtboardBounds = getActiveArtboardBounds;
+$.setArtboardDimensions = setArtboardDimensions;
 $.applyComputedPlan = applyComputedPlan;
+$.applyLinearMultiplication = applyLinearMultiplication;
 $.getSelectionBounds = getSelectionBounds;
 $.drawPrepsSmartMarks = drawPrepsSmartMarks;
 $.drawMolduraFrame = drawMolduraFrame;
 $.fitArtboardToContent = fitArtboardToContent;
 $.pickPdfFile = pickPdfFile;
+$.createPrepressLayers = createPrepressLayers;
 $._graficaos_engine_loaded = true;
 

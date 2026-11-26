@@ -1,10 +1,18 @@
-# Step & Repeat Imposer Module - Task Tracker
+# Gerenciamento de Insumos, Imposição de Etiquetas 70x20mm e Débito por SKU
 
 | Task ID | Task Description | Status | Verification Evidence |
 |---|---|---|---|
-| TASK-1 | Scaffold standalone project `modules/step-repeat-imposer/StepRepeatEngine` with .NET 10 | ✅ Completed | `dotnet build` passed 0 warnings |
-| TASK-2 | Implement `AnchorResolver` & 9-point grid anchor logic | ✅ Completed | 3 unit tests passed |
-| TASK-3 | Implement `GutterBleedResolver` for split bleed & clipping | ✅ Completed | 4 unit tests passed |
-| TASK-4 | Implement `SluglineTokenProcessor` & `StepAndRepeatGridCalculator` | ✅ Completed | 3 unit tests passed |
-| TASK-5 | Implement `StepRepeatPdf` & `SmartMarkPdfRenderer` | ✅ Completed | Rendered CropMarks, ColorBar, Slugline, Knockout Underlay |
-| TASK-6 | Build `StepRepeatCLI` & `run-steprepeat.bat` batch execution | ✅ Completed | `teste_saida_24up.pdf` (50 KB) generated |
+| TASK-25 | Reset total de bobinas: Criar `scripts/reset-bobinas.ts`, limpar `bobinas`, desvincular FKs e zerar saldos de mídia | ✅ Complete | Executado com sucesso via `npm run reset:bobinas`: 56 bobinas apagadas, 19 vínculos de teste limpos, saldos de rolo zerados no Turso db |
+| TASK-26 | Restringir débito automático a arquivos com SKU no nome (HP Latex e Mimaki) e confirmar que tinta não debita | ✅ Complete | Criado `sku-matcher.ts` com 4 testes unitários; removidos fallbacks cegos de HP e Mimaki para exigir estritamente SKU (`stock_items.code`) ou serial (`BOB-XXXX`) no nome do arquivo |
+| TASK-27 | Permissões: Atualizar `stock.ts` para autorizar `OPERATOR` no endpoint `POST /api/stock-items/:id/add-roll` | ✅ Complete | Adicionado `OPERATOR` no preHandler de `add-roll`, permitindo registro de rolos físicos no chão de fábrica sem senha de admin |
+| TASK-28 | Backend: Adicionar endpoints de exclusão em massa, criação em massa e exportação Excel em `stock.ts` | ✅ Complete | Criadas rotas `POST /api/stock-items/bulk-delete`, `POST /api/stock-items/bulk-create` e `GET /api/stock-items/export-excel` (com auto-cols e formatação SheetJS); typecheck passou com 0 erros |
+| TASK-29 | Frontend Estoque: Checkbox em lote, botão de exclusão em massa, modal de criação em massa e exportador Excel | ✅ Complete | Integrados `StockToolbar`, `StockDataTable`, `BulkCreateMaterialsDialog`, mutações de lote e exportação `.xlsx` via SheetJS (`downloadStockExcel`) |
+| TASK-30 | Frontend Máquinas: Tabela de materiais da máquina idêntica ao Estoque com auto-vínculo de `machineId` | ✅ Complete | `maquinas/page.tsx` reformulado com `StockDataTable` integrado, pré-filtro por máquina e suporte a cadastro e etiquetas contextualizados |
+| TASK-31 | Imposição de Etiquetas 70x20mm: Módulo de geração e imposição na folha 330x480mm (margem 6mm, corte para estilete) via `AutoImposerCLI` | ✅ Complete | Módulo puro `imposition-70x20.ts` (pdf-lib) com cálculo de grade 4x21 (84 etiquetas/folha) + marcas de estilete e modal `Label70x20ImpositionDialog` |
+| TASK-32 | Onboarding / Setup Inicial: Card-guia no Dashboard e Estoque quando app vazio sem cadastro de materiais/tintas | ✅ Complete | Componente `OnboardingSetupCard` com checklist interativo adicionado em `(dashboard)/page.tsx` e `(dashboard)/estoque/page.tsx` |
+| TASK-33 | Verificação e Testes: Validação automatizada (testes, typecheck, build) e relatório walkthrough | ✅ Complete | Next.js 16.3.3 build passou 100% (15/15 rotas estáticas), testes `sku-matcher.test.ts` passaram (4/4) e geração de PDF 70x20 validada |
+| TASK-34 | Motor de Cálculo de Grade para Pranchetas em Chapa em `imposition-core` (Golden: 400 rótulos, R-013, 90°, sequencial) | ✅ Complete | 4 testes unitários passaram (100% green) em `ArtboardSheetPlannerTests.cs`, validando caso golden 400 rótulos -> 6 chapas (72/72/72/72/72/40), modo clonado e validação R-013 |
+| TASK-35 | Estrutura do Novo Plugin CEP `Artboard Imposer Plugin` (`manifest.xml`, `.debug`, `CSInterface.js`, ícones) | ✅ Complete | Criada estrutura isolada com bundle `com.graficaos.artboardimposer`, manifest v7.0 para Illustrator CC 2019+, porta .debug 8092, CSInterface.js e ícone |
+| TASK-36 | Interface do Painel CEP com Controles de Grade Inspirados no CorelDRAW (`index.html`, `styles.css`, `main.js`) | ✅ Complete | Interface completa com presets de chapa, grade CorelDRAW (Auto/Manual HxV), distribuição sequencial/clonada, preview em tempo real e tema nativo |
+| TASK-37 | Motor de Automação ExtendScript `artboard_imposer.jsx` (duplicação por camada, nomes `AAAAMMDD_LxA mm_Snn`, marcas de corte) | ✅ Complete | Implementado motor `artboard_imposer.jsx` com polyfill json2, introspecção de pranchetas, preservação nativa de camadas (Faca/CutContour/Branco), criação de chapas nomeadas e marcas de corte |
+| TASK-38 | Script de Deploy `deploy.ps1`, registro CEP no Windows e verificação end-to-end | ✅ Complete | Executado `deploy.ps1` com sucesso: extensão copiada para `%APPDATA%\Adobe\CEP\extensions\com.graficaos.artboardimposer` e `PlayerDebugMode = 1` configurado no registro do Windows |

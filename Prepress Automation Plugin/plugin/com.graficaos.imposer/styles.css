@@ -178,6 +178,7 @@ body {
   gap: 8px;
 }
 .form-group.half { flex: 1; }
+.form-group.full { flex: 1; width: 100%; }
 
 /* ── Cadeado de Tamanho da Arte ── */
 .art-size-row {
@@ -190,41 +191,50 @@ body {
   .art-size-row > * + * { margin-left: 0; }
 }
 .art-size-row .form-group.half { flex: 1; }
+.form-group.full { flex: 1; width: 100%; }
 
-.lock-col {
+.input-lock-container {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  margin-bottom: 1px;
+  width: 100%;
 }
 
-.btn-lock {
-  width: 28px;
-  height: 28px;
-  background: var(--bg-tertiary);
-  border: 1px solid #555;
-  border-radius: var(--radius);
+.input-lock-container input {
+  padding-right: 28px !important;
+}
+
+.btn-input-lock {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
   cursor: pointer;
+  padding: 2px 4px;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.6;
+  transition: opacity 0.2s, transform 0.15s;
+  color: var(--text-secondary);
+  user-select: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
-  line-height: 1;
-  transition: all 0.2s ease;
-  user-select: none;
-  color: var(--text-secondary);
 }
-.btn-lock:hover {
-  background: #4a4a4a;
-  border-color: #777;
-  transform: scale(1.05);
+
+.btn-input-lock:hover {
+  opacity: 1;
+  transform: translateY(-50%) scale(1.15);
 }
-.btn-lock.locked {
-  background: #2a1f0a;
-  border-color: #f59e0b;
+
+.btn-input-lock.locked {
+  opacity: 1;
   color: #fbbf24;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.4);
+  filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.6));
 }
+
 input.input-locked {
   border-color: #f59e0b !important;
   background-color: #241d11 !important;
@@ -257,6 +267,98 @@ input[readonly] { opacity: 0.7; cursor: default; }
   gap: 4px;
 }
 .file-row input { flex: 1; }
+
+/* ── Seção de Sangria (Bleed nos 4 Lados) ── */
+.bleed-section {
+  margin-bottom: 8px;
+}
+.bleed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.bleed-header label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 600;
+  margin-bottom: 0;
+}
+.btn-link-bleed {
+  background: var(--bg-tertiary);
+  border: 1px solid #555;
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 1px 7px;
+  font-size: 13px;
+  line-height: 1.3;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+.btn-link-bleed:hover {
+  background: #4a4a4a;
+  color: #fff;
+}
+.btn-link-bleed.active {
+  background: var(--brand-bg);
+  border-color: var(--brand-bg);
+  color: #fff;
+  box-shadow: 0 0 6px rgba(231, 64, 17, 0.4);
+}
+.bleed-grid {
+  display: flex;
+  width: 100%;
+}
+.bleed-grid > * + * {
+  margin-left: 6px;
+}
+@supports (gap: 6px) {
+  .bleed-grid {
+    gap: 6px;
+  }
+  .bleed-grid > * + * {
+    margin-left: 0;
+  }
+}
+.bleed-cell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.bleed-cell span {
+  font-size: 10px;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+  text-align: center;
+}
+.bleed-cell input {
+  text-align: center;
+  font-family: var(--text-mono);
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+.trimbox-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding: 4px 8px;
+  background: var(--bg-tertiary);
+  border: 1px solid #444;
+  border-radius: var(--radius);
+  font-size: 11px;
+}
+.trimbox-label {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.trimbox-val {
+  color: var(--brand-bg);
+  font-family: var(--text-mono);
+  font-weight: 700;
+}
 
 .checkbox-label {
   display: flex !important;
@@ -484,4 +586,52 @@ input[readonly] { opacity: 0.7; cursor: default; }
   margin-bottom: 8px;
   border-bottom: 1px solid #333;
   padding-bottom: 4px;
+}
+
+/* ── Módulo Tête-Bêche / Nesting 180° ── */
+#linearTeteBecheSettings {
+  display: none;
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: var(--radius);
+  border-left: 3px solid var(--brand-bg);
+}
+
+/* ── Barra de Ações Rápidas de Pré-Impressão ── */
+.quick-tools-bar {
+  margin-bottom: 10px;
+  display: flex;
+  gap: 6px;
+}
+
+.btn-quick-tool {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid #3a3a3a;
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-quick-tool:hover {
+  background: #383838;
+  border-color: var(--brand-bg);
+  color: #fff;
+}
+
+.btn-quick-tool:active {
+  transform: translateY(1px);
+}
+
+.btn-quick-tool .btn-icon {
+  font-size: 13px;
 }

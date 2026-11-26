@@ -20,7 +20,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger, TabsIndicator } from "@/components/ui/tabs";
 import { getUser, isKonicaMachine, type Machine, type MachineTelemetry, type StockItem } from "@/lib/api";
 import { useUser } from "@/hooks/use-user";
-import { useStockItems, useUpdateStockItem } from "@/lib/queries/stock";
+import { useStockItems, useUpdateStockItem, useStockTransaction, useAddRoll, useDeleteStockItem } from "@/lib/queries/stock";
 import {
   useMachines,
   useCreateMachine,
@@ -41,6 +41,20 @@ import { MimakiTestPanel } from "@/components/mimaki-test-panel";
 import { JobsTab } from "@/components/machine-jobs-tab";
 import { AddMaterialDialog } from "@/components/add-material-dialog";
 import { MediaSelectDialog } from "@/components/media-select-dialog";
+import { StockDataTable } from "@/components/stock/stock-data-table";
+import { StockItemDrilldownDialog } from "@/components/stock/stock-item-drilldown-dialog";
+import { StockInkConsumptionDialog } from "@/components/stock/stock-ink-consumption-dialog";
+import EditStockItemDialog from "@/components/edit-stock-item-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const isKonica = (m: Machine) => isKonicaMachine(m);
 const isMimaki = (m: Machine) => isMimakiMachine(m);
@@ -324,102 +338,243 @@ function ConsumoTab({ machine }: { machine: Machine }) {
   );
 }
 
-function MateriaisTab({ machine, items, canManage }: { machine: Machine; items: StockItem[]; canManage: boolean }) {
-  const linked = (machine.itemIds ?? [])
-    .map((id) => items.find((i) => i.id === id))
-    .filter((i): i is StockItem => !!i);
-
-  const [editItem, setEditItem] = useState<StockItem | null>(null);
-  const [editQty, setEditQty] = useState("");
-  const [editMin, setEditMin] = useState("");
+function MateriaisTab({
+  machine,
+  items,
+  machines,
+  canManage,
+  userRole,
+}: {
+  machine: Machine;
+  items: StockItem[];
+  machines: Machine[];
+  canManage: boolean;
+  userRole: string;
+}) {
+  const [selectedItem, setSelectedItem] = useState<StockItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StockItem | null>(null);
+  const [transactionTarget, setTransactionTarget] = useState<StockItem | null>(null);
+  const [transactionType, setTransactionType] = useState<"IN" | "OUT">("IN");
+  const [qty, setQty] = useState("");
+  const [reason, setReason] = useState("");
+  const [rollTarget, setRollTarget] = useState<StockItem | null>(null);
+  const [editTarget, setEditTarget] = useState<StockItem | null>(null);
+  const [inkConsumptionTarget, setInkConsumptionTarget] = useState<StockItem | null>(null);
   const [addMaterialOpen, setAddMaterialOpen] = useState(false);
-  const updateStock = useUpdateStockItem();
 
-  function openEdit(item: StockItem) {
-    setEditItem(item);
-    setEditQty(String(item.currentQuantity));
-    setEditMin(String(item.minQuantity));
+  const deleteMutation = useDeleteStockItem();
+  const transaction = useStockTransaction();
+  const addRoll = useAddRoll();
+
+  async function confirmDeleteItem() {
+    if (!deleteTarget) return;
+    try {
+      await deleteMutation.mutateAsync(deleteTarget.id);
+      toast.success("Item removido com sucesso");
+      setDeleteTarget(null);
+    } catch {
+      toast.error("Falha ao remover item");
+    }
   }
 
-  async function saveEdit() {
-    if (!editItem) return;
+  async function submitTransaction() {
+    if (!transactionTarget) return;
+    const quantity = Number(qty);
+    if (!quantity || quantity <= 0) return;
     try {
-      await updateStock.mutateAsync({
-        id: editItem.id,
-        name: editItem.name,
-        category: editItem.category,
-        unit: editItem.unit,
-        currentQuantity: Number(editQty),
-        minQuantity: Number(editMin),
+      await transaction.mutateAsync({
+        itemId: transactionTarget.id,
+        type: transactionType,
+        quantity,
+        reason: reason.trim() || undefined,
       });
-      toast.success(`${editItem.name} atualizado`);
-      setEditItem(null);
+      toast.success(
+        transactionType === "IN" ? "Estoque adicionado" : "Baixa realizada"
+      );
+      setTransactionTarget(null);
+      setQty("");
+      setReason("");
     } catch {
-      toast.error("Falha ao atualizar material");
+      toast.error("Falha na movimentação de estoque");
+    }
+  }
+
+  async function confirmAddRoll() {
+    if (!rollTarget) return;
+    try {
+      await addRoll.mutateAsync({ id: rollTarget.id, label: "" });
+      setRollTarget(null);
+      toast.success(`Nova bobina adicionada para ${rollTarget.name}`);
+    } catch {
+      toast.error("Falha ao registrar novo rolo de bobina");
+    }
+  }
+
+  function handleOpenAddLot(item: StockItem) {
+    if (item.category === "PAPER_MEDIA") {
+      setRollTarget(item);
+    } else {
+      setTransactionTarget(item);
+      setTransactionType("IN");
     }
   }
 
   return (
-    <Card className="rounded-[24px] p-5 shadow-sm border-gray-100 bg-card">
-      <CardContent className="p-0">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="font-bold text-gray-900">Materiais do Equipamento</h3>
-            <p className="text-xs text-muted-foreground">
-              Insumos vinculados usados nas impressões
-            </p>
-          </div>
-          {canManage && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-xl"
-              onClick={() => setAddMaterialOpen(true)}
-            >
-              + Adicionar Material
-            </Button>
-          )}
-        </div>
-
-        {linked.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Nenhum material vinculado a este equipamento.
+    <div className="space-y-4">
+      <div className="flex items-center justify-between bg-card p-4 rounded-2xl border border-gray-100 shadow-2xs">
+        <div>
+          <h3 className="font-bold text-gray-900 text-base">
+            Materiais de #{machine.name}
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Insumos vinculados a este canal. Criação em massa e etiquetas 70x20mm pré-configuram esta máquina.
           </p>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {linked.map((i) => (
-              <div
-                key={i.id}
-                className="rounded-xl border border-gray-100 px-3 py-2.5 flex items-center justify-between"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-gray-800">{i.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {i.category === "PAPER_MEDIA" ? "Mídia" : i.category === "INK_SUPPLY" ? "Tinta" : "Outro"}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <p className="text-sm font-bold">{i.currentQuantity}</p>
-                    <p className="text-xs text-muted-foreground">{i.unit}</p>
-                  </div>
-                  {canManage && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 rounded-lg text-xs"
-                      onClick={() => openEdit(i)}
-                    >
-                      Editar
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+        </div>
+        {canManage && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-xl font-semibold gap-1.5"
+            onClick={() => setAddMaterialOpen(true)}
+          >
+            + Vincular Material Existente
+          </Button>
         )}
-      </CardContent>
+      </div>
 
+      <StockDataTable
+        items={items}
+        machines={machines}
+        defaultMachineFilter={machine.id}
+        defaultMachineId={machine.id}
+        defaultMachineName={machine.name}
+        canManageStock={canManage}
+        actions={{
+          onViewLots: (item) => setSelectedItem(item),
+          onQuickTransaction: (item, type) => {
+            setTransactionTarget(item);
+            setTransactionType(type);
+          },
+          onAddLot: handleOpenAddLot,
+          onEditItem: (item) => setEditTarget(item),
+          onDeleteItem: (item) => setDeleteTarget(item),
+          onConsumeInk: (item) => setInkConsumptionTarget(item),
+          userRole,
+        }}
+      />
+
+      {/* Drilldown Dialog */}
+      <StockItemDrilldownDialog
+        item={selectedItem}
+        onClose={() => setSelectedItem(null)}
+      />
+
+      {/* Ink Consumption Dialog */}
+      <StockInkConsumptionDialog
+        open={!!inkConsumptionTarget}
+        onOpenChange={(open) => !open && setInkConsumptionTarget(null)}
+        item={inkConsumptionTarget}
+      />
+
+      {/* Edit Item Dialog */}
+      <EditStockItemDialog
+        item={editTarget}
+        onClose={() => setEditTarget(null)}
+      />
+
+      {/* Add Roll Dialog */}
+      <Dialog open={!!rollTarget} onOpenChange={(open) => !open && setRollTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Adicionar rolo</DialogTitle>
+            <DialogDescription>
+              {rollTarget?.name} — um novo rolo independente será criado com o mesmo material, largura {rollTarget?.width} m.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-4">
+            <div className="bg-sky-50 border border-sky-200 text-sky-800 p-4 rounded-xl text-sm">
+              <strong>Geração Automática:</strong> O ID Curto (Serial) desta bobina será gerado automaticamente pelo sistema para etiquetas com QR Code.
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRollTarget(null)}>Cancelar</Button>
+            <Button onClick={confirmAddRoll} disabled={addRoll.isPending}>
+              {addRoll.isPending ? "Criando…" : "Criar rolo"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Quick Transaction Dialog */}
+      <Dialog open={!!transactionTarget} onOpenChange={(open) => !open && setTransactionTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {transactionType === "IN" ? "Adicionar Estoque" : "Dar Baixa"}
+            </DialogTitle>
+            <DialogDescription>
+              {transactionTarget?.name} ({transactionTarget?.unit})
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label className="text-xs font-bold text-muted-foreground tracking-wider uppercase">Quantidade</Label>
+              <Input
+                type="number"
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+                placeholder="Ex: 5"
+                className="h-11 rounded-xl"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-bold text-muted-foreground tracking-wider uppercase">Motivo (opcional)</Label>
+              <Input
+                type="text"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Ex: Compra NF 1234 / Ajuste de inventário"
+                className="h-11 rounded-xl"
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTransactionTarget(null)}>Cancelar</Button>
+            <Button onClick={submitTransaction} disabled={transaction.isPending}>
+              {transaction.isPending ? "Salvando…" : "Confirmar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Item Confirmation */}
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir {deleteTarget?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esta ação removerá permanentemente o item de estoque, todos os seus lotes e movimentações.
+              Não é possível desfazer.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDeleteItem}
+              disabled={deleteMutation.isPending}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {deleteMutation.isPending ? "Excluindo…" : "Excluir"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Link Existing Material Dialog */}
       <AddMaterialDialog
         open={addMaterialOpen}
         onOpenChange={setAddMaterialOpen}
@@ -427,69 +582,24 @@ function MateriaisTab({ machine, items, canManage }: { machine: Machine; items: 
         allItems={items}
         currentlyLinkedIds={machine.itemIds ?? []}
       />
-
-      <Dialog open={!!editItem} onOpenChange={(o) => !o && setEditItem(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Editar {editItem?.name}</DialogTitle>
-            <DialogDescription>
-              Atualize a quantidade atual e mínima em estoque.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label className="text-xs font-bold text-muted-foreground tracking-wider uppercase">
-                Quantidade Atual ({editItem?.unit})
-              </Label>
-              <Input
-                type="number"
-                value={editQty}
-                onChange={(e) => setEditQty(e.target.value)}
-                className="h-11 rounded-xl"
-                min="0"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label className="text-xs font-bold text-muted-foreground tracking-wider uppercase">
-                Quantidade Mínima ({editItem?.unit})
-              </Label>
-              <Input
-                type="number"
-                value={editMin}
-                onChange={(e) => setEditMin(e.target.value)}
-                className="h-11 rounded-xl"
-                min="0"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditItem(null)}>
-              Cancelar
-            </Button>
-            <Button
-              onClick={saveEdit}
-              disabled={updateStock.isPending}
-              className="rounded-xl font-semibold"
-            >
-              {updateStock.isPending ? "Salvando…" : "Salvar"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </Card>
+    </div>
   );
 }
 
 function MachineChannelView({
   machine,
   items,
+  machines,
   canManage,
+  userRole,
   loading,
   defaultTab = "status",
 }: {
   machine?: Machine;
   items: StockItem[];
+  machines: Machine[];
   canManage: boolean;
+  userRole: string;
   loading: boolean;
   defaultTab?: string;
 }) {
@@ -585,7 +695,7 @@ function MachineChannelView({
           <MimakiTestPanel />
         </TabsContent>
         <TabsContent value="materiais">
-          <MateriaisTab machine={machine} items={items} canManage={canManage} />
+          <MateriaisTab machine={machine} items={items} machines={machines} canManage={canManage} userRole={userRole} />
         </TabsContent>
       </Tabs>
 
@@ -647,7 +757,9 @@ export default function MachinesPage() {
       <MachineChannelView
         machine={machine}
         items={items}
+        machines={machines}
         canManage={canManage}
+        userRole={user?.role ?? "OPERATOR"}
         loading={loading}
         defaultTab={searchParams.get("tab") || "status"}
       />

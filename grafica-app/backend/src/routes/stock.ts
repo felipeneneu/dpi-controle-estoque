@@ -1,6 +1,7 @@
+import * as XLSX from 'xlsx';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { stockItems, stockTransactions, notifications, users, machineItems, bobinas, garrafas, cartuchos, tintaLotes, machines } from '../db/schema.js';
 import { db } from '../db/index.js';
 import { newId } from '../lib/ids.js';
@@ -626,7 +627,7 @@ export async function stockRoutes(app: FastifyInstance) {
     schema: {
       tags: ['Estoque'],
       summary: 'Adicionar rolo (Bobina)',
-      description: 'Cria uma nova Bobina física vinculada ao item de estoque (requer ADMIN/DEV_MASTER).',
+      description: 'Cria uma nova Bobina física vinculada ao item de estoque (requer ADMIN/DEV_MASTER/OPERATOR).',
       params: {
         type: 'object',
         required: ['id'],
@@ -646,7 +647,7 @@ export async function stockRoutes(app: FastifyInstance) {
         404: { type: 'object', properties: { error: { type: 'string' } } },
       },
     },
-    preHandler: [authenticate, authorize(['DEV_MASTER', 'ADMIN'])],
+    preHandler: [authenticate, authorize(['DEV_MASTER', 'ADMIN', 'OPERATOR'])],
   }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = (request.body ?? {}) as { serial?: string; label?: string; metersInitial?: number };
@@ -987,4 +988,227 @@ export async function stockRoutes(app: FastifyInstance) {
   }, async () => {
     return db.select().from(stockTransactions).all();
   });
+
+  // ============================================================
+  // BULK OPERATIONS & EXCEL EXPORT (TASK-28)
+  // ============================================================
+
+  app.post('/api/stock-items/bulk-delete', {
+    schema: {
+      tags: ['Estoque'],
+      summary: 'Exclusão em massa de itens de estoque',
+      body: {
+        type: 'object',
+        required: ['ids'],
+        properties: {
+          ids: { type: 'array', items: { type: 'string' }, minItems: 1 },
+        },
+      },
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            deletedCount: { type: 'number' },
+          },
+        },
+        400: { type: 'object', properties: { error: { type: 'string' } } },
+      },
+    },
+    preHandler: [authenticate, authorize(['DEV_MASTER', 'ADMIN'])],
+  }, async (request, reply) => {
+    const { ids } = request.body as { ids: string[] };
+    if (!ids || ids.length === 0) {
+      return reply.code(400).send({ error: 'Nenhum ID informado para exclusão.' });
+    }
+
+    await db.delete(machineItems).where(inArray(machineItems.stockItemId, ids));
+    await db.delete(bobinas).where(inArray(bobinas.stockItemId, ids));
+    await db.delete(garrafas).where(inArray(garrafas.stockItemId, ids));
+    await db.delete(cartuchos).where(inArray(cartuchos.stockItemId, ids));
+    await db.delete(tintaLotes).where(inArray(tintaLotes.stockItemId, ids));
+    const res = await db.delete(stockItems).where(inArray(stockItems.id, ids)).run();
+
+    app.io?.to('estoque').emit('stock:updated', { deletedIds: ids });
+    return reply.code(200).send({ success: true, deletedCount: res.rowsAffected ?? ids.length });
+  });
+
+  app.post('/api/stock-items/bulk-create', {
+    schema: {
+      tags: ['Estoque'],
+      summary: 'Criação em massa de itens de estoque',
+      body: {
+        type: 'object',
+        required: ['items'],
+        properties: {
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['name', 'category', 'unit'],
+              properties: {
+                name: { type: 'string' },
+                category: { type: 'string', enum: ['PAPER_MEDIA', 'INK_SUPPLY', 'OTHER'] },
+                subType: { type: 'string' },
+                unit: { type: 'string' },
+                width: { type: 'number' },
+                code: { type: 'string' },
+                currentQuantity: { type: 'number' },
+                minQuantity: { type: 'number' },
+                machineIds: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
+        },
+      },
+      response: {
+        201: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            createdCount: { type: 'number' },
+          },
+        },
+        400: { type: 'object', properties: { error: { type: 'string' } } },
+      },
+    },
+    preHandler: [authenticate, authorize(['DEV_MASTER', 'ADMIN'])],
+  }, async (request, reply) => {
+    const { items: inputItems } = request.body as { items: any[] };
+    if (!inputItems || inputItems.length === 0) {
+      return reply.code(400).send({ error: 'Nenhum item informado para cadastro.' });
+    }
+
+    let createdCount = 0;
+    const actorId = request.userId;
+    const actor = await db.select().from(users).where(eq(users.id, actorId as string)).get();
+
+    for (const itemData of inputItems) {
+      const id = newId();
+      const code = itemData.code?.trim() || null;
+      const currentQuantity = Number(itemData.currentQuantity) || 0;
+      const minQuantity = Number(itemData.minQuantity) || 0;
+      const status = currentQuantity <= 0 ? 'OUT_OF_STOCK' : currentQuantity <= minQuantity ? 'LOW_STOCK' : 'AVAILABLE';
+
+      await db.insert(stockItems).values({
+        id,
+        name: itemData.name.trim(),
+        category: itemData.category,
+        subType: itemData.subType?.trim() || null,
+        unit: itemData.unit,
+        width: itemData.width ? Number(itemData.width) : null,
+        code,
+        currentQuantity,
+        minQuantity,
+        status,
+      });
+
+      if (Array.isArray(itemData.machineIds) && itemData.machineIds.length > 0) {
+        for (const mId of itemData.machineIds) {
+          await db.insert(machineItems).values({
+            id: newId(),
+            machineId: mId,
+            stockItemId: id,
+          });
+        }
+      }
+
+      if (itemData.category === 'PAPER_MEDIA' && itemData.unit === 'm' && currentQuantity > 0) {
+        const shortIdStr = Math.floor(1000 + Math.random() * 9000).toString();
+        const finalSerial = `BOB-${shortIdStr}`;
+        await db.insert(bobinas).values({
+          id: newId(),
+          stockItemId: id,
+          serial: finalSerial,
+          widthMm: itemData.width ? Number(itemData.width) : 0,
+          metersInitial: currentQuantity,
+          metersRemaining: currentQuantity,
+          state: 'NEW',
+          location: 'deposito',
+        });
+      }
+
+      if (currentQuantity > 0) {
+        await db.insert(stockTransactions).values({
+          id: newId(),
+          itemId: id,
+          type: 'IN',
+          quantity: currentQuantity,
+          reason: 'Carga inicial (cadastro em massa)',
+          userId: actorId as string,
+          userName: actor?.name ?? 'Sistema',
+        });
+      }
+
+      createdCount++;
+    }
+
+    app.io?.to('estoque').emit('stock:updated', { count: createdCount });
+    return reply.code(201).send({ success: true, createdCount });
+  });
+
+  app.get('/api/stock-items/export-excel', {
+    preHandler: [authenticate],
+  }, async (request, reply) => {
+    const query = request.query as { machineId?: string; category?: string };
+
+    let items = await db.select().from(stockItems).all();
+    if (query.category && query.category !== 'TODOS') {
+      items = items.filter((i) => i.category === query.category);
+    }
+    if (query.machineId && query.machineId !== 'TODAS') {
+      const linked = await db.select().from(machineItems).where(eq(machineItems.machineId, query.machineId)).all();
+      const linkedSet = new Set(linked.map((l) => l.stockItemId));
+      items = items.filter((i) => linkedSet.has(i.id));
+    }
+
+    const allMachines = await db.select().from(machines).all();
+    const machineMap = new Map(allMachines.map((m) => [m.id, m.name]));
+    const allLinks = await db.select().from(machineItems).all();
+    const linksByItem = new Map<string, string[]>();
+    for (const l of allLinks) {
+      const list = linksByItem.get(l.stockItemId) || [];
+      const mName = machineMap.get(l.machineId);
+      if (mName) list.push(mName);
+      linksByItem.set(l.stockItemId, list);
+    }
+
+    const rows = items.map((i) => ({
+      'CÓDIGO (SKU)': i.code || '-',
+      'NOME DO INSUMO': i.name,
+      'CATEGORIA': i.category === 'PAPER_MEDIA' ? 'Mídia / Rolo' : i.category === 'INK_SUPPLY' ? 'Tinta / Suprimento' : 'Outro',
+      'SUBTIPO': i.subType || '-',
+      'LARGURA (M)': i.width ? Number(i.width).toFixed(2) : '-',
+      'QUANTIDADE ATUAL': i.currentQuantity,
+      'QUANTIDADE MÍNIMA': i.minQuantity,
+      'UNIDADE': i.unit,
+      'STATUS': i.status === 'AVAILABLE' ? 'Disponível' : i.status === 'LOW_STOCK' ? 'Estoque Baixo' : 'Zerado',
+      'MÁQUINAS VINCULADAS': (linksByItem.get(i.id) || []).join(', ') || 'Nenhuma',
+    }));
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rows);
+
+    ws['!cols'] = [
+      { wch: 16 },
+      { wch: 36 },
+      { wch: 20 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 30 },
+    ];
+
+    XLSX.utils.book_append_sheet(wb, ws, 'Estoque');
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+    const filename = `estoque_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    reply.header('Content-Disposition', `attachment; filename="${filename}"`);
+    return reply.send(buffer);
+  });
+
 }

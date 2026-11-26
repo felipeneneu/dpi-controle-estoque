@@ -19,6 +19,7 @@ import { db } from '../db/index.js';
 import { newId } from './ids.js';
 import { toPrecision } from './math.js';
 import { parsePrintCsv, cleanLayerSuffix, type MimakiTestParsedRow } from './mimaki-test-parser.js';
+import { matchItemByFilename } from './sku-matcher.js';
 
 export const MIMAKI_TEST_CHANNEL = 'mimaki-teste';
 
@@ -231,18 +232,29 @@ async function deductStockForPhysicalPrint(
     }
   }
 
-  // Fallback: se não informado serial no nome do arquivo, busca bobina ativa na Mimaki
+  // Se não informado serial da bobina, tenta encontrar SKU explícito no nome do arquivo
   if (!targetBobina) {
-    targetBobina = await db
+    const mediaItems = await db
       .select()
-      .from(bobinas)
-      .where(
-        and(
-          eq(bobinas.state, 'IN_USE'),
-          eq(bobinas.location, `machine:${MIMAKI_MACHINE_ID}`)
+      .from(stockItems)
+      .where(eq(stockItems.category, 'PAPER_MEDIA'))
+      .all();
+    const skuMatched = matchItemByFilename(row.keyFilename, mediaItems);
+    if (skuMatched) {
+      targetBobina = await db
+        .select()
+        .from(bobinas)
+        .where(
+          and(
+            eq(bobinas.stockItemId, skuMatched.item.id),
+            eq(bobinas.state, 'IN_USE'),
+            eq(bobinas.location, `machine:${MIMAKI_MACHINE_ID}`)
+          )
         )
-      )
-      .get();
+        .get();
+    } else {
+      app.log.warn(`[mimaki-test] Job "${row.keyFilename}" sem SKU nem serial de bobina no nome do arquivo. Débito automático suspenso.`);
+    }
   }
 
   let isLinked = true;

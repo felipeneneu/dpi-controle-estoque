@@ -222,4 +222,74 @@ public class MarksRendererTests
         setup.Should().Contain("1 scn");
         setup.Should().NotContain("1 sc\n", "sc não é suportado para Separation no PDF");
     }
+
+    [Fact]
+    public void BR_Mimaki_AllNewTypes_GenerateValidOperators()
+    {
+        // 1. InTombo (Tipo 2)
+        var inStream = MarksRenderer.GenerateContentStream(100, 100, 500, 400, new MarksOptions(MarkType.MimakiInTombo), out var spotsIn);
+        inStream.Should().Contain(" m");
+        inStream.Should().Contain(" l");
+        inStream.Should().Contain("S");
+        spotsIn.Should().ContainKey(MimakiSpots.MainMark);
+
+        // 2. SquareTombo (Zero-margin)
+        var sqStream = MarksRenderer.GenerateContentStream(100, 100, 500, 400, new MarksOptions(MarkType.MimakiSquareTombo), out var spotsSq);
+        sqStream.Should().Contain("re f");
+        spotsSq.Should().ContainKey(MimakiSpots.MainMark);
+
+        // 3. GravoTombo (Cruzes CNC)
+        var grStream = MarksRenderer.GenerateContentStream(100, 100, 500, 400, new MarksOptions(MarkType.MimakiGravoTombo), out var spotsGr);
+        grStream.Should().Contain(" m");
+        grStream.Should().Contain(" l");
+        grStream.Should().Contain("S");
+        spotsGr.Should().ContainKey(MimakiSpots.CameraDotB);
+
+        // 4. CameraDot (Círculos CCD)
+        var camStream = MarksRenderer.GenerateContentStream(100, 100, 500, 400, new MarksOptions(MarkType.MimakiCameraDot), out var spotsCam);
+        camStream.Should().Contain(" c");
+        camStream.Should().Contain("f");
+        spotsCam.Should().ContainKey(MimakiSpots.CameraDotA);
+    }
+
+    [Fact]
+    public void BR_CropMarks_WithBleedBox_AlignsWithTrimBoxAndStartsOutsideBleed()
+    {
+        // Arrange: Folha com 3mm de sangria em volta
+        var bleed = new Imposition.Core.Geometry.BleedBoxSpec(3.0, 3.0, 3.0, 3.0);
+        var options = new MarksOptions(MarkType.Crop, Bleed: bleed, OffsetMm: 2.0, SizeMm: 5.0);
+
+        // Grade de 100..500 em X e 100..400 em Y (incluindo sangria)
+        // TrimBox real fica em [100 + 3mm, 100 + 3mm, 500 - 3mm, 400 - 3mm]
+        double bPt = 3.0 * MmToPt;
+        double trimLeft = 100 + bPt;
+        double trimBottom = 100 + bPt;
+        double trimRight = 500 - bPt;
+        double trimTop = 400 - bPt;
+
+        var content = MarksRenderer.GenerateContentStream(100, 100, 500, 400, options, out _);
+
+        // Assert: As coordenadas de refile nos operadores devem apontar exatamente para o TrimBox
+        content.Should().Contain($"{MarksRenderer.N(trimLeft)}");
+        content.Should().Contain($"{MarksRenderer.N(trimRight)}");
+        content.Should().Contain($"{MarksRenderer.N(trimTop)}");
+        content.Should().Contain($"{MarksRenderer.N(trimBottom)}");
+    }
+
+    [Fact]
+    public void BR_Mimaki_DirectionMark_And_RoundFill_AddRequiredOperators()
+    {
+        var options = new MarksOptions(
+            MarkType.MimakiOutTombo,
+            AddDirectionMark: true,
+            AddRoundFill: true);
+
+        var stream = MarksRenderer.GenerateContentStream(100, 100, 500, 400, options, out var spots);
+
+        // Direction mark: triângulo preenchido
+        stream.Should().Contain("h f");
+
+        // RoundFill: spot MimakiFCRMRnd registrado
+        spots.Should().ContainKey(MimakiSpots.RoundFill);
+    }
 }

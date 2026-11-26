@@ -5,6 +5,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useRouter } from "next/navigation";
 import { useUser } from "@/hooks/use-user";
 import { useStockItems, useStockTransactions } from "@/lib/queries/stock";
+import { useMachines } from "@/lib/queries/machines";
+import { OnboardingSetupCard } from "@/components/onboarding-setup-card";
 import { getUser, type StockTransaction } from "@/lib/api";
 import { RiBox3Line, RiAlertLine, RiSwapLine, RiPrinterLine } from "@remixicon/react";
 import { LoadingState } from "@/components/ui/spinner";
@@ -14,9 +16,13 @@ export default function DashboardPage() {
   const user = useUser();
   const itemsQuery = useStockItems();
   const transactionsQuery = useStockTransactions();
+  const machinesQuery = useMachines();
   const items = itemsQuery.data ?? [];
   const transactions = transactionsQuery.data ?? [];
-  const loading = itemsQuery.isLoading || transactionsQuery.isLoading;
+  const machines = machinesQuery.data ?? [];
+  const loading = itemsQuery.isLoading || transactionsQuery.isLoading || machinesQuery.isLoading;
+  const hasLinkedMaterials = machines.some((m) => (m.itemIds?.length ?? 0) > 0);
+  const hasActiveBobina = machines.some((m) => !!m.activeBobina);
 
   useEffect(() => {
     if (!getUser()) {
@@ -46,6 +52,13 @@ export default function DashboardPage() {
           Bem-vindo, {user?.name || "Operador"} · {user?.role}
         </p>
       </div>
+
+      <OnboardingSetupCard
+        totalItems={totalItems}
+        totalMachines={machines.length}
+        hasLinkedMaterials={hasLinkedMaterials}
+        hasActiveBobina={hasActiveBobina}
+      />
 
       {loading ? (
         <LoadingState label="Carregando visão geral…" />

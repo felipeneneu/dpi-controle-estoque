@@ -11,6 +11,9 @@ import {
   RiLayoutGridLine,
   RiListCheck2,
   RiFilterLine,
+  RiDeleteBinLine,
+  RiAddLine,
+  RiTableLine,
 } from "@remixicon/react";
 
 export interface StockToolbarProps {
@@ -31,6 +34,11 @@ export interface StockToolbarProps {
   onExportSelected: () => void;
   onClearSelection: () => void;
   onPrintLabels?: () => void;
+  onDeleteSelected?: () => void;
+  onOpenBulkCreate?: () => void;
+  onExportExcel?: () => void;
+  onPrint70x20Labels?: () => void;
+  canManageStock?: boolean;
 }
 
 const CATEGORIES: Array<"TODOS" | StockCategory> = [
@@ -65,6 +73,11 @@ export function StockToolbar({
   onExportSelected,
   onClearSelection,
   onPrintLabels,
+  onDeleteSelected,
+  onOpenBulkCreate,
+  onExportExcel,
+  onPrint70x20Labels,
+  canManageStock = true,
 }: StockToolbarProps) {
   const hasActiveFilters =
     search.trim() !== "" ||
@@ -104,10 +117,32 @@ export function StockToolbar({
         {/* Botões de Ação e Exportação */}
         <div className="flex items-center gap-2 flex-wrap">
           {selectedCount > 0 ? (
-            <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-xl animate-in fade-in">
+            <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-xl animate-in fade-in flex-wrap">
               <span className="text-xs font-semibold text-primary">
                 {selectedCount} {selectedCount === 1 ? "selecionado" : "selecionados"}
               </span>
+              {onPrint70x20Labels && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onPrint70x20Labels}
+                  className="h-7 text-xs gap-1.5 rounded-lg border-primary/30 text-primary hover:bg-primary/20 font-semibold"
+                >
+                  <RiPrinterLine className="size-3.5" />
+                  Etiquetas 70x20mm
+                </Button>
+              )}
+              {canManageStock && onDeleteSelected && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onDeleteSelected}
+                  className="h-7 text-xs gap-1.5 rounded-lg border-red-300 text-red-600 hover:bg-red-50 font-semibold"
+                >
+                  <RiDeleteBinLine className="size-3.5" />
+                  Excluir ({selectedCount})
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -115,7 +150,7 @@ export function StockToolbar({
                 className="h-7 text-xs gap-1.5 rounded-lg border-primary/30 text-primary hover:bg-primary/20 font-semibold"
               >
                 <RiFileExcel2Line className="size-3.5" />
-                Exportar Seleção
+                Exportar CSV
               </Button>
               <Button
                 variant="ghost"
@@ -127,15 +162,38 @@ export function StockToolbar({
               </Button>
             </div>
           ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onExportAll}
-              className="h-10 text-xs gap-2 rounded-xl border-gray-200 text-gray-700 hover:bg-gray-50 font-semibold shadow-2xs"
-            >
-              <RiFileExcel2Line className="size-4 text-emerald-600" />
-              Exportar CSV ({totalFilteredCount})
-            </Button>
+            <div className="flex items-center gap-2">
+              {onExportExcel && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onExportExcel}
+                  className="h-10 text-xs gap-2 rounded-xl border-emerald-200 text-emerald-800 bg-emerald-50/50 hover:bg-emerald-100/50 font-semibold shadow-2xs"
+                >
+                  <RiFileExcel2Line className="size-4 text-emerald-600" />
+                  Exportar Excel (.xlsx)
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onExportAll}
+                className="h-10 text-xs gap-2 rounded-xl border-gray-200 text-gray-700 hover:bg-gray-50 font-semibold shadow-2xs"
+              >
+                CSV
+              </Button>
+              {canManageStock && onOpenBulkCreate && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenBulkCreate}
+                  className="h-10 text-xs gap-1.5 rounded-xl border-primary/30 text-primary hover:bg-primary/10 font-semibold shadow-2xs"
+                >
+                  <RiTableLine className="size-4" />
+                  + Em Massa
+                </Button>
+              )}
+            </div>
           )}
 
           <Button

@@ -16,6 +16,7 @@
     "seed:hp:lonas": "tsx --env-file=.env scripts/seed-hp-lonas.ts",
     "seed:hp:media": "tsx --env-file=.env scripts/seed-hp-media.ts",
     "seed:konica": "tsx --env-file=.env scripts/seed-konica-materials.ts",
+    "reset:bobinas": "tsx --env-file=.env scripts/reset-bobinas.ts",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",

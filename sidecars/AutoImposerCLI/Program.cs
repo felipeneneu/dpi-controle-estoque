@@ -507,11 +507,23 @@ try
         page.Width = XUnit.FromMillimeter(pageWMm);
         page.Height = XUnit.FromMillimeter(pageHMm);
 
-        if (trimToContent)
+        var sheetRect = new PdfRectangle(new XRect(0, 0, pageWMm * MM_TO_PT, pageHMm * MM_TO_PT));
+        page.MediaBox = sheetRect;
+
+        if (trimToContent && plano.Placements.Count > 0)
         {
-            var trim = new PdfRectangle(new XRect(0, 0, pageWMm * MM_TO_PT, pageHMm * MM_TO_PT));
-            page.TrimBox = trim;
-            page.BleedBox = trim;
+            double minX = (plano.Placements.Min(p => p.XMm) + offsetXMm) * MM_TO_PT;
+            double minY = (plano.Placements.Min(p => p.YMm) + offsetYMm) * MM_TO_PT;
+            double maxX = (plano.Placements.Max(p => p.XMm + p.WidthMm) + offsetXMm) * MM_TO_PT;
+            double maxY = (plano.Placements.Max(p => p.YMm + p.HeightMm) + offsetYMm) * MM_TO_PT;
+            var contentRect = new PdfRectangle(new XRect(minX, minY, Math.Max(1.0, maxX - minX), Math.Max(1.0, maxY - minY)));
+            page.TrimBox = contentRect;
+            page.BleedBox = contentRect;
+        }
+        else
+        {
+            page.TrimBox = sheetRect;
+            page.BleedBox = sheetRect;
         }
 
         using (var gfx = XGraphics.FromPdfPage(page))
