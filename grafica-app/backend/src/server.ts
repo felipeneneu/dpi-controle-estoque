@@ -1,5 +1,5 @@
 import { migrate } from 'drizzle-orm/libsql/migrator';
-import { db, client } from './db/index.js';
+import { db, client, configureLocalSqlitePragmas } from './db/index.js';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -14,6 +14,7 @@ import { startKonicaAgent } from './agents/konica/index.js';
 import { startBrain } from './agents/brain/index.js';
 import { setupSchedulers } from './lib/scheduler.js';
 import { startMimakiTestWatcher } from './lib/mimaki-test-watcher.js';
+import { startQueueWorkerLoop } from './lib/persistent-queue.js';
 
 const port = Number(process.env.PORT || 3001);
 
@@ -48,6 +49,7 @@ async function ensureMachineTelemetryTable() {
     )
   `);
   await client.execute(`CREATE INDEX IF NOT EXISTS machine_telemetry_machine_idx ON machine_telemetry (machine_id)`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS machine_telemetry_machine_created_idx ON machine_telemetry (machine_id, created_at)`);
 }
 
 async function ensureImpositionJobsTable() {
@@ -87,9 +89,66 @@ async function ensureImpositionJobsTable() {
   await client.execute(`CREATE INDEX IF NOT EXISTS imposition_jobs_created_idx ON imposition_jobs (created_at)`);
 }
 
+async function ensureJobQueueTable() {
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS job_queue (
+      id text PRIMARY KEY NOT NULL,
+      queue_name text NOT NULL,
+      idempotency_key text,
+      payload_json text NOT NULL,
+      status text NOT NULL DEFAULT 'PENDING',
+      attempts integer NOT NULL DEFAULT 0,
+      max_attempts integer NOT NULL DEFAULT 8,
+      next_run_at text NOT NULL,
+      locked_until text,
+      last_error text,
+      completed_at text,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    )
+  `);
+  await client.execute(`CREATE INDEX IF NOT EXISTS job_queue_status_next_idx ON job_queue (status, next_run_at)`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS job_queue_status_locked_idx ON job_queue (status, locked_until)`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS job_queue_name_idx ON job_queue (queue_name)`);
+  await client.execute(`
+    CREATE UNIQUE INDEX IF NOT EXISTS job_queue_idem_uq
+      ON job_queue (queue_name, idempotency_key)
+      WHERE idempotency_key IS NOT NULL
+  `);
+}
+
+async function ensureEnterprisePrintJobsColumns() {
+  const info = await client.execute(`PRAGMA table_info(print_jobs)`);
+  if (info.rows.length === 0) return;
+  const existing = new Set(info.rows.map((r) => String(r.name)));
+  const cols: Array<[string, string]> = [
+    ['copies', 'integer'],
+    ['paper_profile', 'text'],
+    ['tray', 'text'],
+    ['automation_source', 'text'],
+    ['stock_item_id', 'text'],
+  ];
+  for (const [col, type] of cols) {
+    if (!existing.has(col)) {
+      await client.execute(`ALTER TABLE print_jobs ADD COLUMN ${col} ${type}`);
+    }
+  }
+  await client.execute(`CREATE INDEX IF NOT EXISTS print_jobs_stock_item_idx ON print_jobs (stock_item_id)`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS print_jobs_status_created_idx ON print_jobs (status, created_at)`);
+  await client.execute(`
+    CREATE UNIQUE INDEX IF NOT EXISTS stock_transactions_source_ref_uq
+      ON stock_transactions (source, source_ref)
+      WHERE source IS NOT NULL AND source_ref IS NOT NULL
+  `);
+}
+
 try {
+  await configureLocalSqlitePragmas();
   await ensureImpositionJobsTable();
+  await ensureJobQueueTable();
+  await ensureEnterprisePrintJobsColumns();
   await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+  await ensureEnterprisePrintJobsColumns();
 } catch (err: unknown) {
   console.warn('[migration] Erro na migração. Aplicando correções manualmente...', err);
 
@@ -102,7 +161,7 @@ try {
         console.warn(`[migration] Adicionada coluna ${table}.${col}`);
       } catch (e: unknown) {
         const m = e instanceof Error ? e.message : '';
-        if (!m.includes('duplicate column name')) throw e;
+        if (!m.includes('duplicate column name') && !m.includes('no such table')) throw e;
       }
     };
 
@@ -135,6 +194,12 @@ try {
     await safeAddCol('print_jobs', 'roll_width_used', 'real');
     await safeAddCol('print_jobs', 'linear_meters_debited', 'real');
     await safeAddCol('print_jobs', 'hidden', 'integer DEFAULT false');
+    await safeAddCol('print_jobs', 'copies', 'integer');
+    await safeAddCol('print_jobs', 'paper_profile', 'text');
+    await safeAddCol('print_jobs', 'tray', 'text');
+    await safeAddCol('print_jobs', 'automation_source', 'text');
+    await safeAddCol('print_jobs', 'stock_item_id', 'text');
+    await safeCreateIdx('print_jobs_stock_item_idx', 'print_jobs', 'stock_item_id');
 
     await safeAddCol('mimaki_test_jobs', 'parsed_bobina_serial', 'text');
     await safeAddCol('mimaki_test_jobs', 'height_mm', 'real');
@@ -232,8 +297,10 @@ const stopKonicaAgent = startKonicaAgent(app.io);
 setupSchedulers(app);
 startBrain(app.io);
 const stopMimakiTestWatcher = startMimakiTestWatcher(app);
+const stopQueueWorker = startQueueWorkerLoop(3000);
 
 process.on('SIGINT', () => {
+  stopQueueWorker();
   stopHpAgent();
   stopKonicaAgent();
   stopDiscovery();
@@ -243,6 +310,7 @@ process.on('SIGINT', () => {
   process.exit(0);
 });
 process.on('SIGTERM', () => {
+  stopQueueWorker();
   stopHpAgent();
   stopKonicaAgent();
   stopDiscovery();

@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -430,6 +430,8 @@ async function deductStockForPhysicalPrint(
   }
 }
 
+const processedCsvStats = new Map<string, { mtimeMs: number; size: number }>();
+
 export async function scanMimakiTestSource(app: FastifyInstance): Promise<MimakiTestScanResult> {
   const dir = mimakiTestSourceDir();
   let inserted = 0;
@@ -444,7 +446,14 @@ export async function scanMimakiTestSource(app: FastifyInstance): Promise<Mimaki
 
     for (const fileName of csvFiles) {
       try {
-        const text = await readCsvWithFallback(join(dir, fileName));
+        const fullPath = join(dir, fileName);
+        const fileStat = await stat(fullPath);
+        const prev = processedCsvStats.get(fileName);
+        if (prev && prev.mtimeMs === fileStat.mtimeMs && prev.size === fileStat.size) {
+          continue;
+        }
+
+        const text = await readCsvWithFallback(fullPath);
         const rows = parsePrintCsv(text);
         for (const row of rows) {
           const printTime = row.printSTime ?? row.ripSTime ?? '';
@@ -725,6 +734,7 @@ export async function scanMimakiTestSource(app: FastifyInstance): Promise<Mimaki
             );
           }
         }
+        processedCsvStats.set(fileName, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         app.log.warn(`[mimaki-test] Falha ao processar ${fileName}: ${msg}`);

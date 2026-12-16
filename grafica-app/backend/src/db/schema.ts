@@ -247,6 +247,9 @@ export const stockTransactions = sqliteTable('stock_transactions', {
   index('stock_transactions_item_id_idx').on(t.itemId),
   index('stock_transactions_item_created_idx').on(t.itemId, t.createdAt),
   index('stock_transactions_source_idx').on(t.itemId, t.source),
+  uniqueIndex('stock_transactions_source_ref_uq')
+    .on(t.source, t.sourceRef)
+    .where(sql`source IS NOT NULL AND source_ref IS NOT NULL`),
 ]);
 
 export const suppliers = sqliteTable('suppliers', {
@@ -346,6 +349,7 @@ export const machineTelemetry = sqliteTable('machine_telemetry', {
   createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
 }, (t) => [
   index('machine_telemetry_machine_idx').on(t.machineId),
+  index('machine_telemetry_machine_created_idx').on(t.machineId, t.createdAt),
 ]);
 
 export const printJobs = sqliteTable('print_jobs', {
@@ -368,9 +372,13 @@ export const printJobs = sqliteTable('print_jobs', {
   mediaAreaM2: real('media_area_m2'),
   pages: integer('pages'),
   sheets: real('sheets'),
+  copies: integer('copies'),
 
   osNumber: text('os_number'),
   colorMode: text('color_mode'),
+  paperProfile: text('paper_profile'),
+  tray: text('tray'),
+  automationSource: text('automation_source'),
 
   resolutionDpi: integer('resolution_dpi'),
   passCount: integer('pass_count'),
@@ -383,6 +391,7 @@ export const printJobs = sqliteTable('print_jobs', {
   materialStatus: text('material_status', { enum: ['BOUND', 'PENDING_BIND', 'DEDUCTED'] }).default('PENDING_BIND'),
   printEndDate: text('print_end_date'),
 
+  stockItemId: text('stock_item_id').references(() => stockItems.id, { onDelete: 'set null' }),
   stockDeducted: integer('stock_deducted', { mode: 'boolean' }).default(false),
   deductedAt: text('deducted_at'),
   rollWidthUsed: real('roll_width_used'),        // Largura da bobina usada na conversão (m)
@@ -395,6 +404,7 @@ export const printJobs = sqliteTable('print_jobs', {
   index('print_jobs_machine_id_idx').on(t.machineId),
   index('print_jobs_date_idx').on(t.printEndDate),
   index('print_jobs_deducted_idx').on(t.stockDeducted),
+  index('print_jobs_status_created_idx').on(t.status, t.createdAt),
   uniqueIndex('print_jobs_job_id_idx').on(t.jobId),
 ]);
 
@@ -547,4 +557,34 @@ export type TintaLote = typeof tintaLotes.$inferSelect;
 export type NewTintaLote = typeof tintaLotes.$inferInsert;
 export type InkConsumptionLog = typeof inkConsumptionLog.$inferSelect;
 export type NewInkConsumptionLog = typeof inkConsumptionLog.$inferInsert;
+
+export const jobQueue = sqliteTable(
+  'job_queue',
+  {
+    id: text('id').primaryKey(),
+    queueName: text('queue_name').notNull(),
+    idempotencyKey: text('idempotency_key'),
+    payloadJson: text('payload_json').notNull(),
+    status: text('status', { enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'] })
+      .notNull()
+      .default('PENDING'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(8),
+    nextRunAt: text('next_run_at').notNull(),
+    lockedUntil: text('locked_until'),
+    lastError: text('last_error'),
+    completedAt: text('completed_at'),
+    createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString()),
+    updatedAt: text('updated_at').notNull().$defaultFn(() => new Date().toISOString()),
+  },
+  (t) => [
+    index('job_queue_status_next_idx').on(t.status, t.nextRunAt),
+    index('job_queue_status_locked_idx').on(t.status, t.lockedUntil),
+    index('job_queue_name_idx').on(t.queueName),
+  ],
+);
+
+export type JobQueueRow = typeof jobQueue.$inferSelect;
+export type NewJobQueueRow = typeof jobQueue.$inferInsert;
+
 

@@ -1,3 +1,4 @@
+import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/index.js';
 import { printJobs } from '../../db/schema.js';
 import { newId } from '../../lib/ids.js';
@@ -27,22 +28,54 @@ export interface NewKonicaJob extends KonicaJob {
 }
 
 export async function detectNewJobs(parsedJobs: KonicaJob[]): Promise<NewKonicaJob[]> {
-  const existing = await db.select({ jobId: printJobs.jobId }).from(printJobs).all();
-  const existingSet = new Set(existing.map((r) => r.jobId));
+  if (parsedJobs.length === 0) return [];
 
-  const newJobs: NewKonicaJob[] = [];
+  const withIds = parsedJobs.map((job) => ({
+    ...job,
+    jobId: makeJobId(job),
+  }));
+  const candidateIds = [...new Set(withIds.map((j) => j.jobId))];
 
-  for (const job of parsedJobs) {
-    const jobId = makeJobId(job);
-    if (!existingSet.has(jobId)) {
-      newJobs.push({ ...job, jobId });
+  const completedSet = new Set<string>();
+  for (let i = 0; i < candidateIds.length; i += 500) {
+    const chunk = candidateIds.slice(i, i + 500);
+    const rows = await db
+      .select({ jobId: printJobs.jobId, status: printJobs.status })
+      .from(printJobs)
+      .where(inArray(printJobs.jobId, chunk))
+      .all();
+    for (const r of rows) {
+      if (r.status !== 'hold' && r.status !== 'printing') {
+        completedSet.add(r.jobId);
+      }
     }
   }
 
-  return newJobs;
+  return withIds.filter((j) => !completedSet.has(j.jobId));
 }
 
 export async function insertKonicaJob(job: NewKonicaJob, machineId: string): Promise<void> {
+  const existing = await db.select().from(printJobs).where(eq(printJobs.jobId, job.jobId)).get();
+  if (existing) {
+    await db
+      .update(printJobs)
+      .set({
+        jobName: job.jobName,
+        mediaType: existing.paperProfile || job.mediaLabel || job.paperName,
+        osNumber: job.osNumber ?? existing.osNumber,
+        colorMode: job.colorMode,
+        pages: job.pages,
+        sheets: job.sheets,
+        copies: job.copies > 0 ? job.copies : (existing.copies ?? 1),
+        status: job.status,
+        printEndDate: job.printEndDate,
+        printMode: job.isDuplex ? 'DUPLEX' : 'SIMPLEX',
+        rawDataJson: JSON.stringify(job.rawData),
+      })
+      .where(eq(printJobs.id, existing.id));
+    return;
+  }
+
   await db.insert(printJobs).values({
     id: newId(),
     jobId: job.jobId,
@@ -54,6 +87,7 @@ export async function insertKonicaJob(job: NewKonicaJob, machineId: string): Pro
     colorMode: job.colorMode,
     pages: job.pages,
     sheets: job.sheets,
+    copies: job.copies > 0 ? job.copies : 1,
     status: job.status,
     printEndDate: job.printEndDate,
     stockDeducted: false,

@@ -1,8 +1,5 @@
 import type { Server as SocketIOServer } from 'socket.io';
-import { eq, desc } from 'drizzle-orm';
-import { db } from '../../db/index.js';
-import { machineTelemetry } from '../../db/schema.js';
-import { newId } from '../../lib/ids.js';
+import { upsertMachineTelemetry } from '../../lib/telemetry-upsert.js';
 import { getSetting, setSetting } from '../../lib/settings.js';
 import type { KonicaDeviceInfo, KonicaTray } from './device-info.js';
 import { tonerByColor } from './device-info.js';
@@ -128,20 +125,5 @@ export async function persistKonicaTelemetry(
   io: SocketIOServer,
 ): Promise<void> {
   const snap = await mapKonicaTelemetryWithFallback(info);
-
-  await db.insert(machineTelemetry).values({
-    id: newId(),
-    machineId,
-    ...snap,
-  });
-
-  const latest = await db
-    .select()
-    .from(machineTelemetry)
-    .where(eq(machineTelemetry.machineId, machineId))
-    .orderBy(desc(machineTelemetry.createdAt))
-    .limit(1)
-    .get();
-
-  io.to('estoque').emit('machine:telemetry', latest ?? { machineId, ...snap });
+  await upsertMachineTelemetry(machineId, snap, io);
 }

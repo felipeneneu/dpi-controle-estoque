@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { db } from '../../db/index.js';
 import { printJobs } from '../../db/schema.js';
 import { newId } from '../../lib/ids.js';
@@ -18,19 +18,26 @@ export interface NewJob extends ParsedJob {
 }
 
 export async function detectNewJobs(parsedJobs: ParsedJob[]): Promise<NewJob[]> {
-  const existing = await db.select({ jobId: printJobs.jobId }).from(printJobs).all();
-  const existingSet = new Set(existing.map((r) => r.jobId));
+  if (parsedJobs.length === 0) return [];
 
-  const newJobs: NewJob[] = [];
+  const withIds = parsedJobs.map((job) => ({
+    ...job,
+    jobId: makeJobId(job.jobName, job.printEndDate),
+  }));
+  const candidateIds = [...new Set(withIds.map((j) => j.jobId))];
 
-  for (const job of parsedJobs) {
-    const jobId = makeJobId(job.jobName, job.printEndDate);
-    if (!existingSet.has(jobId)) {
-      newJobs.push({ ...job, jobId });
-    }
+  const existingSet = new Set<string>();
+  for (let i = 0; i < candidateIds.length; i += 500) {
+    const chunk = candidateIds.slice(i, i + 500);
+    const rows = await db
+      .select({ jobId: printJobs.jobId })
+      .from(printJobs)
+      .where(inArray(printJobs.jobId, chunk))
+      .all();
+    for (const r of rows) existingSet.add(r.jobId);
   }
 
-  return newJobs;
+  return withIds.filter((j) => !existingSet.has(j.jobId));
 }
 
 export async function insertJob(job: NewJob, machineId: string): Promise<void> {

@@ -3,6 +3,7 @@ import { db } from '../db/index.js';
 import { printJobs, mimakiJobs, bobinas } from '../db/schema.js';
 import { eq, and, gt } from 'drizzle-orm';
 import { sendToRecipients } from './whatsapp.js';
+import { runSqliteBackup } from './sqlite-backup.js';
 import type { FastifyInstance } from 'fastify';
 
 export function setupSchedulers(app: FastifyInstance) {
@@ -43,5 +44,19 @@ export function setupSchedulers(app: FastifyInstance) {
     }
   });
 
-  console.log('[Scheduler] Inicializado (Alerta 17:10 ativo)');
+  // Backup diário do SQLite local às 17:00 (BRT) para o diretório configurado (ex.: J:\)
+  schedule.scheduleJob({ hour: 17, minute: 0, tz: 'America/Sao_Paulo' }, async () => {
+    try {
+      const result = await runSqliteBackup();
+      if (result.skipped) {
+        console.log(`[Backup] Ignorado: ${result.reason}`);
+      } else {
+        console.log(`[Backup] SQLite salvo com sucesso em: ${result.filePath}`);
+      }
+    } catch (err) {
+      console.error('[Backup] Erro ao gerar backup diário das 17:00:', err);
+    }
+  });
+
+  console.log('[Scheduler] Inicializado (Backup 17:00 + Alerta 17:10 ativos)');
 }
