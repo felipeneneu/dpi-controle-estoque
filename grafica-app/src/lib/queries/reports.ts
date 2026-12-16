@@ -39,7 +39,9 @@ export interface ConsumptionReport {
   konicaTotals?: {
     totalPages: number
     totalSheets: number
+    totalCopies?: number
   }
+  paperRanking?: { media: string; sheets: number; jobs: number; sharePct: number }[]
   mimakiTotals?: MimakiTotals
   inkConsumptionLogs?: {
     totalMl: number

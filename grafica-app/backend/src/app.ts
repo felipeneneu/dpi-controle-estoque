@@ -22,6 +22,7 @@ import { mimakiTestRoutes } from './routes/mimaki-test.js';
 import { automationRoutes } from './routes/automation.js';
 import { cartuchoRoutes } from './routes/cartuchos.js';
 import { tintaLotesRoutes } from './routes/tinta-lotes.js';
+import { queueRoutes } from './routes/queues.js';
 import { USERS_PUBLIC_DIR } from './lib/paths.js';
 import { isAllowedOrigin } from './cors.js';
 
@@ -160,6 +161,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(automationRoutes);
   await app.register(cartuchoRoutes);
   await app.register(tintaLotesRoutes);
+  await app.register(queueRoutes);
 
   app.get('/health', {
     schema: {

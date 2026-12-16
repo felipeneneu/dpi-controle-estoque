@@ -14,6 +14,7 @@ export async function resetDb() {
   // Order matters for FKs (children first). `users` is intentionally preserved so
   // that JWT `sub`s remain valid across tests within a file.
   const tables = [
+    'job_queue',
     'ink_consumption_log',
     'tinta_lotes',
     'cartucho_consumo',

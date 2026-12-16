@@ -170,6 +170,40 @@ describe('BR-013_ag: Konica debita papel e NÃO debita toner por job (caracteriz
     const row = await db.select().from(stockItems).where(eq(stockItems.id, paper.id)).get();
     expect(row!.status).toBe('LOW_STOCK');
   });
+
+  it('é idempotente pelo jobId (não debita duas vezes o mesmo job)', async () => {
+    const paper = await makeItem({ name: 'Couché 33x48 250g', unit: 'fls', qty: 500 });
+    const job = makeJob({ jobId: 'konica_9991', paperName: 'couche', gram: 250, sheets: 100 });
+
+    await deductStockForJob(job, makeIo().io);
+    await deductStockForJob(job, makeIo().io);
+
+    expect(await qtyOf(paper.id)).toBe(400);
+    expect(await txsFor(paper.id)).toHaveLength(1);
+  });
+
+  it('mantém conciliação contábil permitindo saldo negativo com status OUT_OF_STOCK', async () => {
+    const paper = await makeItem({ name: 'Couché 33x48 250g', unit: 'fls', qty: 10, min: 5 });
+
+    await deductStockForJob(makeJob({ jobId: 'konica_9992', paperName: 'couche', gram: 250, sheets: 25 }), makeIo().io);
+
+    const row = await db.select().from(stockItems).where(eq(stockItems.id, paper.id)).get();
+    expect(row!.currentQuantity).toBe(-15);
+    expect(row!.status).toBe('OUT_OF_STOCK');
+    const txs = await txsFor(paper.id);
+    expect(txs).toHaveLength(1);
+    expect(txs[0].quantity).toBe(25);
+  });
+
+  it('normaliza grafia "Coucher 250G" para casar com "Couché 33x48 250g"', () => {
+    expect(normalizeMediaName('Coucher 250G')).toBe('couche250g');
+    const found = findPaperItem(
+      [{ name: 'Couché 33x48 250g' } as unknown as StockItem],
+      'coucher',
+      250,
+    );
+    expect(found?.name).toBe('Couché 33x48 250g');
+  });
 });
 
 describe('findPaperItem: casamento por token + prioridade de gramatura', () => {

@@ -1,5 +1,5 @@
-import { eq, count } from 'drizzle-orm';
-import { db } from '../../db/index.js';
+import { eq, and, count } from 'drizzle-orm';
+import { db, runInTransaction } from '../../db/index.js';
 import { stockItems, stockTransactions, printJobs, users, machineItems } from '../../db/schema.js';
 import type { StockItem } from '../../db/schema.js';
 import { newId } from '../../lib/ids.js';
@@ -44,12 +44,13 @@ function computeStatus(current: number, min: number): 'AVAILABLE' | 'LOW_STOCK' 
   return 'AVAILABLE';
 }
 
-/** Normaliza acentos + separadores p/ comparação: "Couché A4 90g" → "couchea490g". */
+/** Normaliza acentos + separadores p/ comparação: "Couché A4 90g" / "Coucher 90g" → "couche...". */
 export function normalizeMediaName(name: string): string {
   return name
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/coucher/g, 'couche')
     .replace(/[\s\-_,./()ºª]+/g, '');
 }
 
@@ -78,6 +79,7 @@ export function findPaperItem(
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/coucher/g, 'couche')
     .split(/\s+/)
     .filter(Boolean);
   if (tokens.length === 0) return null;
@@ -121,73 +123,102 @@ export async function deductStockForJob(
   const actorId = await ensureSystemUser();
   let stockDeducted = false;
   let deductedAt: string | null = null;
+  let deductedItemId: string | null = null;
+  let alertPayload: { item: StockItem; newQty: number; status: 'LOW_STOCK' | 'OUT_OF_STOCK' } | null = null;
+  let emitDeductedPayload: { itemName: string; quantity: number; unit: string; jobName: string } | null = null;
 
   if (job.paperName && job.sheets > 0) {
-    const rows = await db.select().from(stockItems).where(eq(stockItems.category, 'PAPER_MEDIA')).all();
-    const item = findPaperItem(rows, job.paperName, job.gram);
+    await runInTransaction(async (tx) => {
+      // Idempotência: se este jobId já gerou saída via konica_agent, não debita novamente.
+      const existingTx = await tx
+        .select({ id: stockTransactions.id })
+        .from(stockTransactions)
+        .where(and(eq(stockTransactions.source, 'konica_agent'), eq(stockTransactions.sourceRef, job.jobId)))
+        .get();
 
-    if (item) {
-      // Checar se o SKU está associado a alguma impressora no catálogo quando há vínculos cadastrados
-      const anyMachineItems = await db.select({ count: count() }).from(machineItems).get();
-      let isLinked = true;
-      if ((anyMachineItems?.count ?? 0) > 0) {
-        const itemLinks = await db.select().from(machineItems).where(eq(machineItems.stockItemId, item.id)).all();
-        if (itemLinks.length === 0) {
-          isLinked = false;
-        } else if (machineId && !itemLinks.some((l) => l.machineId === machineId)) {
-          isLinked = false;
-        }
-      }
-
-      if (!isLinked) {
-        console.warn(
-          `[Konica Agent] Papel "${item.name}" não está vinculado à impressora no catálogo de máquinas; débito automático suspenso (job "${job.jobName}").`,
-        );
-        await db.update(printJobs).set({ materialStatus: 'PENDING_BIND' }).where(eq(printJobs.jobId, job.jobId));
-      } else {
-        const sheetsUsed = Math.floor(job.sheets); // folhas inteiras (job.sheets já é inteiro)
-        // O papel da AccurioPrint é cotado em folhas (fls) → débito = páginas impressas.
-        // Para outras unidades (rms), converte e arredonda SEM casas decimais.
-        const factor = CONVERSION_FACTOR_BY_UNIT[item.unit as keyof typeof CONVERSION_FACTOR_BY_UNIT] ?? 1;
-        const debitQty = factor > 1 ? Math.floor(sheetsUsed / factor) : sheetsUsed;
-
-        const newQty = Math.max(0, item.currentQuantity - debitQty);
-        const status = computeStatus(newQty, item.minQuantity);
-
-        await db.update(stockItems).set({ currentQuantity: newQty, status }).where(eq(stockItems.id, item.id));
-
-        const gramNote = job.gram ? `, gramatura ${job.gram}g` : '';
-        await db.insert(stockTransactions).values({
-          id: newId(),
-          itemId: item.id,
-          type: 'OUT',
-          quantity: debitQty,
-          reason: `Konica Agent: job ${job.jobName} (${job.paperName}${gramNote}) — ${sheetsUsed} folhas`,
-          userId: actorId,
-          userName: 'Konica Agent',
-        });
-
+      if (existingTx) {
         stockDeducted = true;
-        deductedAt = new Date().toISOString();
-
-        io.to('estoque').emit('stock:deducted', {
-          itemName: item.name,
-          quantity: debitQty,
-          unit: item.unit,
-          jobName: job.jobName,
-        });
-
-        if (status === 'LOW_STOCK' || status === 'OUT_OF_STOCK') {
-          await notifyStock(item, newQty, status, actorId, io);
-        }
+        return;
       }
-    } else {
-      console.warn(
-        `[Konica Agent] Papel "${job.paperName}"${job.gram ? ` (${job.gram}g)` : ''} ` +
-          `não encontrado no estoque; nenhum débito realizado (job "${job.jobName}").`,
-      );
-      await db.update(printJobs).set({ materialStatus: 'PENDING_BIND' }).where(eq(printJobs.jobId, job.jobId));
-    }
+
+      const rows = await tx.select().from(stockItems).where(eq(stockItems.category, 'PAPER_MEDIA')).all();
+      const item = findPaperItem(rows, job.paperName, job.gram);
+
+      if (item) {
+        // Checar se o SKU está associado a alguma impressora no catálogo quando há vínculos cadastrados
+        const anyMachineItems = await tx.select({ count: count() }).from(machineItems).get();
+        let isLinked = true;
+        if ((anyMachineItems?.count ?? 0) > 0) {
+          const itemLinks = await tx.select().from(machineItems).where(eq(machineItems.stockItemId, item.id)).all();
+          if (itemLinks.length === 0) {
+            isLinked = false;
+          } else if (machineId && !itemLinks.some((l) => l.machineId === machineId)) {
+            isLinked = false;
+          }
+        }
+
+        if (!isLinked) {
+          console.warn(
+            `[Konica Agent] Papel "${item.name}" não está vinculado à impressora no catálogo de máquinas; débito automático suspenso (job "${job.jobName}").`,
+          );
+          await tx.update(printJobs).set({ materialStatus: 'PENDING_BIND' }).where(eq(printJobs.jobId, job.jobId));
+        } else {
+          const sheetsUsed = Math.floor(job.sheets); // folhas inteiras (job.sheets já é inteiro)
+          // O papel da AccurioPrint é cotado em folhas (fls) → débito = páginas impressas.
+          // Para outras unidades (rms), converte e arredonda SEM casas decimais.
+          const factor = CONVERSION_FACTOR_BY_UNIT[item.unit as keyof typeof CONVERSION_FACTOR_BY_UNIT] ?? 1;
+          const debitQty = factor > 1 ? Math.floor(sheetsUsed / factor) : sheetsUsed;
+
+          // Permite saldo negativo na baixa automática de produção para manter conciliação (Entradas - Saídas = Saldo).
+          const newQty = item.currentQuantity - debitQty;
+          const status = computeStatus(newQty, item.minQuantity);
+
+          await tx.update(stockItems).set({ currentQuantity: newQty, status }).where(eq(stockItems.id, item.id));
+
+          const gramNote = job.gram ? `, gramatura ${job.gram}g` : '';
+          await tx.insert(stockTransactions).values({
+            id: newId(),
+            itemId: item.id,
+            type: 'OUT',
+            quantity: debitQty,
+            reason: `Konica Agent: job ${job.jobName} (${job.paperName}${gramNote}) — ${sheetsUsed} folhas`,
+            source: 'konica_agent',
+            sourceRef: job.jobId,
+            userId: actorId,
+            userName: 'Konica Agent',
+          });
+
+          stockDeducted = true;
+          deductedAt = new Date().toISOString();
+          deductedItemId = item.id;
+
+          emitDeductedPayload = {
+            itemName: item.name,
+            quantity: debitQty,
+            unit: item.unit,
+            jobName: job.jobName,
+          };
+
+          if (status === 'LOW_STOCK' || status === 'OUT_OF_STOCK') {
+            alertPayload = { item, newQty, status };
+          }
+        }
+      } else {
+        console.warn(
+          `[Konica Agent] Papel "${job.paperName}"${job.gram ? ` (${job.gram}g)` : ''} ` +
+            `não encontrado no estoque; nenhum débito realizado (job "${job.jobName}").`,
+        );
+        await tx.update(printJobs).set({ materialStatus: 'PENDING_BIND' }).where(eq(printJobs.jobId, job.jobId));
+      }
+    });
+  }
+
+  if (emitDeductedPayload) {
+    io.to('estoque').emit('stock:deducted', emitDeductedPayload);
+  }
+  if (alertPayload) {
+    const { item, newQty, status } = alertPayload as { item: StockItem; newQty: number; status: 'LOW_STOCK' | 'OUT_OF_STOCK' };
+    await notifyStock(item, newQty, status, actorId, io);
   }
 
   // Toner do C3070 nao e exposto por job no PrintManager (descoberta T1).
@@ -207,6 +238,7 @@ export async function deductStockForJob(
     await db.update(printJobs).set({
       stockDeducted: stockDeducted || jobRow.stockDeducted,
       deductedAt: deductedAt ?? jobRow.deductedAt,
+      stockItemId: deductedItemId ?? jobRow.stockItemId,
       materialStatus: stockDeducted ? 'DEDUCTED' : (jobRow.materialStatus ?? 'PENDING_BIND'),
     }).where(eq(printJobs.id, jobRow.id));
   }

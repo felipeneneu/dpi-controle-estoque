@@ -2,8 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { and, eq, gte, lt, like, or, desc, asc, count, getTableColumns, sql, inArray } from 'drizzle-orm';
 import { printJobs, machines, stockItems, users, bobinas, stockTransactions, mimakiJobs, mimakiTestJobs } from '../db/schema.js';
-import { db } from '../db/index.js';
-import { authenticate } from '../middleware/auth.js';
+import { db, runInTransaction } from '../db/index.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { runnerAuth } from '../middleware/runner-auth.js';
+import { dispatchStockAlert } from '../lib/notification-resend.js';
 import { deductStockForJob } from '../agents/hp-latex/stock-deductor.js';
 import { toPrecision } from '../lib/math.js';
 import { verifyPassword } from '../lib/password.js';
@@ -534,43 +536,65 @@ export async function jobRoutes(app: FastifyInstance) {
       const factor = CONVERSION_FACTOR_BY_UNIT[item.unit as keyof typeof CONVERSION_FACTOR_BY_UNIT] ?? 1;
       const debitQty = factor > 1 ? Math.floor(totalSheets / factor) : totalSheets;
 
-      const newQty = Math.max(0, item.currentQuantity - debitQty);
-      await db.update(stockItems).set({ currentQuantity: newQty }).where(eq(stockItems.id, item.id));
+      const { newQty, status } = await runInTransaction(async (tx) => {
+        const freshItem = await tx.select().from(stockItems).where(eq(stockItems.id, item.id)).get();
+        const currentQty = freshItem ? freshItem.currentQuantity : item.currentQuantity;
+        const minQty = freshItem ? freshItem.minQuantity : item.minQuantity;
+        const nextQty = currentQty - debitQty;
+        const nextStatus: 'AVAILABLE' | 'LOW_STOCK' | 'OUT_OF_STOCK' =
+          nextQty <= 0 ? 'OUT_OF_STOCK' : nextQty <= minQty ? 'LOW_STOCK' : 'AVAILABLE';
 
-      await db.insert(stockTransactions).values({
-        id: newId(),
-        itemId: item.id,
-        type: 'OUT',
-        quantity: debitQty,
-        reason: reason || `Baixa em massa: ${totalPendingCount} job(s) [${totalSheets} folhas] no papel ${item.name}`,
-        userId: user?.sub ?? null,
-        userName: user?.name ?? 'Operador',
+        await tx.update(stockItems).set({ currentQuantity: nextQty, status: nextStatus }).where(eq(stockItems.id, item.id));
+
+        await tx.insert(stockTransactions).values({
+          id: newId(),
+          itemId: item.id,
+          type: 'OUT',
+          quantity: debitQty,
+          reason: reason || `Baixa em massa: ${totalPendingCount} job(s) [${totalSheets} folhas] no papel ${item.name}`,
+          source: 'bulk_deduct',
+          sourceRef: `${item.id}:${nowIso}`,
+          userId: user?.sub ?? null,
+          userName: user?.name ?? 'Operador',
+        });
+
+        // Atualiza os jobs como debitados
+        if (isMimaki) {
+          for (const job of pendingMimakiJobs) {
+            await tx
+              .update(mimakiJobs)
+              .set({
+                stockDeducted: true,
+                materialStatus: 'BOUND',
+                stockItemId: item.id,
+              })
+              .where(eq(mimakiJobs.id, job.id));
+          }
+        } else {
+          for (const job of pendingJobs) {
+            await tx
+              .update(printJobs)
+              .set({
+                stockDeducted: true,
+                deductedAt: nowIso,
+                materialStatus: 'DEDUCTED',
+                mediaType: item.name,
+                stockItemId: item.id,
+              })
+              .where(eq(printJobs.id, job.id));
+          }
+        }
+        return { newQty: nextQty, status: nextStatus };
       });
 
-      // Atualiza os jobs como debitados
-      if (isMimaki) {
-        for (const job of pendingMimakiJobs) {
-          await db
-            .update(mimakiJobs)
-            .set({
-              stockDeducted: true,
-              materialStatus: 'BOUND',
-              stockItemId: item.id,
-            })
-            .where(eq(mimakiJobs.id, job.id));
-        }
-      } else {
-        for (const job of pendingJobs) {
-          await db
-            .update(printJobs)
-            .set({
-              stockDeducted: true,
-              deductedAt: nowIso,
-              materialStatus: 'DEDUCTED',
-              mediaType: item.name,
-            })
-            .where(eq(printJobs.id, job.id));
-        }
+      if (status === 'LOW_STOCK' || status === 'OUT_OF_STOCK') {
+        await dispatchStockAlert({
+          item,
+          newQty,
+          status,
+          actorId: user?.sub ?? 'system',
+          io: app.io,
+        });
       }
 
       app.io.to('estoque').emit('stock:updated', { itemId: item.id });
@@ -721,6 +745,138 @@ export async function jobRoutes(app: FastifyInstance) {
     }
   });
 
+  app.post('/api/jobs/:id/reverse-stock', {
+    schema: {
+      tags: ['Jobs'],
+      summary: 'Estornar débito de estoque de um job',
+      description: 'Reverte a baixa de estoque associada a um print_job (ADMIN/DEV_MASTER), gerando transação de entrada (IN) idempotente.',
+      params: {
+        type: 'object',
+        required: ['id'],
+        properties: { id: { type: 'string' } },
+      },
+      body: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string' },
+        },
+      },
+      response: {
+        200: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            reversedQuantity: { type: 'number' },
+            itemId: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+        400: { type: 'object', properties: { error: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' } } },
+      },
+    },
+    preHandler: [authenticate, authorize(['DEV_MASTER', 'ADMIN'])],
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { reason } = (request.body ?? {}) as { reason?: string };
+    const user = request.user as { sub?: string; name?: string } | undefined;
+
+    const job = await db
+      .select()
+      .from(printJobs)
+      .where(or(eq(printJobs.id, id), eq(printJobs.jobId, id)))
+      .get();
+
+    if (!job) {
+      return reply.code(404).send({ error: 'Job não encontrado.' });
+    }
+    if (!job.stockDeducted || !job.stockItemId) {
+      return reply.code(400).send({ error: 'Este job não possui débito de estoque vinculado para estorno.' });
+    }
+
+    const result = await runInTransaction(async (tx) => {
+      const existingReversal = await tx
+        .select({ id: stockTransactions.id })
+        .from(stockTransactions)
+        .where(and(eq(stockTransactions.source, 'job_reversal'), eq(stockTransactions.sourceRef, job.id)))
+        .get();
+
+      if (existingReversal) {
+        return { alreadyReversed: true as const };
+      }
+
+      const item = await tx.select().from(stockItems).where(eq(stockItems.id, job.stockItemId!)).get();
+      if (!item) {
+        return { missingItem: true as const };
+      }
+
+      // Recupera a quantidade debitada originalmente pela transação ou pelos campos do job
+      const origTx = await tx
+        .select()
+        .from(stockTransactions)
+        .where(and(eq(stockTransactions.source, 'konica_agent'), eq(stockTransactions.sourceRef, job.jobId)))
+        .get();
+
+      const qtyToRestore = origTx
+        ? origTx.quantity
+        : item.unit === 'm'
+          ? (job.linearMetersDebited ?? 0)
+          : Math.floor((job.sheets ?? job.pages ?? 0));
+
+      if (qtyToRestore <= 0) {
+        return { zeroQty: true as const };
+      }
+
+      const nextQty = item.currentQuantity + qtyToRestore;
+      const nextStatus: 'AVAILABLE' | 'LOW_STOCK' | 'OUT_OF_STOCK' =
+        nextQty <= 0 ? 'OUT_OF_STOCK' : nextQty <= item.minQuantity ? 'LOW_STOCK' : 'AVAILABLE';
+
+      await tx.update(stockItems).set({ currentQuantity: nextQty, status: nextStatus }).where(eq(stockItems.id, item.id));
+
+      await tx.insert(stockTransactions).values({
+        id: newId(),
+        itemId: item.id,
+        type: 'IN',
+        quantity: qtyToRestore,
+        reason: reason?.trim() || `Estorno do job ${job.jobName} (${job.jobId})`,
+        source: 'job_reversal',
+        sourceRef: job.id,
+        userId: user?.sub ?? null,
+        userName: user?.name ?? 'Administrador',
+      });
+
+      await tx
+        .update(printJobs)
+        .set({
+          stockDeducted: false,
+          deductedAt: null,
+          materialStatus: 'PENDING_BIND',
+          stockItemId: null,
+        })
+        .where(eq(printJobs.id, job.id));
+
+      return { alreadyReversed: false as const, qtyToRestore, itemId: item.id, itemName: item.name };
+    });
+
+    if ('alreadyReversed' in result && result.alreadyReversed) {
+      return reply.code(400).send({ error: 'O estorno deste job já foi realizado.' });
+    }
+    if ('missingItem' in result) {
+      return reply.code(404).send({ error: 'Item de estoque vinculado não encontrado.' });
+    }
+    if ('zeroQty' in result) {
+      return reply.code(400).send({ error: 'Quantidade debitada não identificada para estorno.' });
+    }
+
+    app.io.to('estoque').emit('stock:updated', { itemId: result.itemId });
+    return reply.code(200).send({
+      success: true,
+      reversedQuantity: result.qtyToRestore,
+      itemId: result.itemId,
+      message: `Estorno de ${result.qtyToRestore} registrado para ${result.itemName}.`,
+    });
+  });
+
   app.delete('/api/jobs/:id', {
     schema: {
       tags: ['Jobs'],
@@ -850,6 +1006,118 @@ export async function jobRoutes(app: FastifyInstance) {
       count: totalCount,
       message: `${totalCount} job(s) excluído(s) com sucesso.`,
     });
+  });
+
+  const konicaDispatchSchema = z.object({
+    konicaJobId: z.number().int().positive(),
+    fileName: z.string().min(1).max(300),
+    copies: z.number().int().positive().default(1),
+    duplex: z.enum(['4x4', '4x0']).default('4x0'),
+    paperProfile: z.string().nullable().optional(),
+    tray: z.string().nullable().optional(),
+    colorMode: z.string().nullable().optional(),
+    status: z.enum(['hold', 'printing']).default('printing'),
+    userName: z.string().nullable().optional(),
+    machineIp: z.string().nullable().optional(),
+  });
+
+  app.post('/api/automation/konica-dispatch', {
+    schema: {
+      tags: ['Jobs', 'Automação'],
+      summary: 'Registrar disparo de job pelo Automation Pro Konica',
+      description: 'Recebe metadados operacionais (cópias, perfil de papel, bandeja, duplex) enviados pelo terminal automation-konica-print-terminal.',
+      body: {
+        type: 'object',
+        required: ['konicaJobId', 'fileName'],
+        properties: {
+          konicaJobId: { type: 'number' },
+          fileName: { type: 'string' },
+          copies: { type: 'number' },
+          duplex: { type: 'string', enum: ['4x4', '4x0'] },
+          paperProfile: { type: 'string', nullable: true },
+          tray: { type: 'string', nullable: true },
+          colorMode: { type: 'string', nullable: true },
+          status: { type: 'string', enum: ['hold', 'printing'] },
+          userName: { type: 'string', nullable: true },
+          machineIp: { type: 'string', nullable: true },
+        },
+      },
+      response: {
+        200: { type: 'object', additionalProperties: true },
+        400: { type: 'object', properties: { error: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' } } },
+      },
+    },
+    preHandler: [runnerAuth],
+  }, async (request, reply) => {
+    const parsed = konicaDispatchSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid payload', details: parsed.error.flatten() });
+    }
+    const body = parsed.data;
+
+    let konicaMachine = body.machineIp
+      ? await db.select().from(machines).where(eq(machines.ip, body.machineIp)).get()
+      : undefined;
+    if (!konicaMachine) {
+      konicaMachine = await db
+        .select()
+        .from(machines)
+        .where(and(like(machines.brand, 'Konica%'), eq(machines.technology, 'Laser')))
+        .get();
+    }
+    if (!konicaMachine) {
+      return reply.code(404).send({ error: 'Máquina Konica não cadastrada no GraficaOS.' });
+    }
+
+    const jobId = `konica_${body.konicaJobId}`;
+    const printMode = body.duplex === '4x4' ? 'DUPLEX' : 'SIMPLEX';
+    const existing = await db.select().from(printJobs).where(eq(printJobs.jobId, jobId)).get();
+
+    if (existing) {
+      await db
+        .update(printJobs)
+        .set({
+          copies: body.copies,
+          paperProfile: body.paperProfile ?? existing.paperProfile,
+          tray: body.tray ?? existing.tray,
+          automationSource: 'konica-terminal',
+          printMode,
+          mediaType: body.paperProfile ?? existing.mediaType,
+          colorMode: body.colorMode ?? existing.colorMode,
+        })
+        .where(eq(printJobs.id, existing.id));
+
+      const updated = await db.select().from(printJobs).where(eq(printJobs.id, existing.id)).get();
+      return reply.code(200).send({ success: true, upserted: 'updated', job: updated });
+    }
+
+    const osMatch = body.fileName.match(/^\s*(\d{3,})\s*[-–—]\s*/);
+    const id = newId();
+    await db.insert(printJobs).values({
+      id,
+      jobId,
+      jobName: body.fileName,
+      machineId: konicaMachine.id,
+      ripType: 'konica-printmanager',
+      mediaType: body.paperProfile ?? null,
+      paperProfile: body.paperProfile ?? null,
+      tray: body.tray ?? null,
+      automationSource: 'konica-terminal',
+      osNumber: osMatch?.[1] ?? null,
+      colorMode: body.colorMode ?? 'Auto',
+      copies: body.copies,
+      status: body.status,
+      printMode,
+      printEndDate: new Date().toISOString(),
+      stockDeducted: false,
+      materialStatus: 'PENDING_BIND',
+      rawDataJson: JSON.stringify({ source: 'konica-terminal', userName: body.userName ?? null }),
+    });
+
+    const created = await db.select().from(printJobs).where(eq(printJobs.id, id)).get();
+    app.io?.to('estoque').emit('job:updated', created);
+    return reply.code(200).send({ success: true, upserted: 'created', job: created });
   });
 }
 

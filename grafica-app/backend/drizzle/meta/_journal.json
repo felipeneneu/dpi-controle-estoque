@@ -113,6 +113,20 @@
       "when": 1791378000000,
       "tag": "0015_stock_items_code_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1791464400000,
+      "tag": "0016_enterprise_stock_and_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1791550800000,
+      "tag": "0017_persistent_job_queue",
+      "breakpoints": true
     }
   ]
 }

@@ -108,10 +108,28 @@ export default function RelatoriosPage() {
             <LoadingState label="Carregando consumo…" />
           ) : r ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
                 <div className="rounded-xl border border-gray-100 bg-gray-50 px-4 py-3">
                   <p className="text-xs text-muted-foreground">Jobs</p>
                   <p className="text-xl font-bold text-gray-900">{r.totals.jobs}</p>
+                </div>
+                <div className="rounded-xl border border-gray-100 bg-gray-50 px-4 py-3">
+                  <p className="text-xs text-muted-foreground">Cópias</p>
+                  <p className="text-xl font-bold text-gray-900">
+                    {(r.konicaTotals?.totalCopies ?? 0).toLocaleString("pt-BR")}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-gray-100 bg-gray-50 px-4 py-3">
+                  <p className="text-xs text-muted-foreground">Folhas Impressas</p>
+                  <p className="text-xl font-bold text-gray-900">
+                    {(r.konicaTotals?.totalSheets ?? 0).toLocaleString("pt-BR")} fls
+                  </p>
+                </div>
+                <div className="rounded-xl border border-gray-100 bg-gray-50 px-4 py-3">
+                  <p className="text-xs text-muted-foreground">Páginas</p>
+                  <p className="text-xl font-bold text-gray-900">
+                    {(r.konicaTotals?.totalPages ?? 0).toLocaleString("pt-BR")}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-gray-100 bg-gray-50 px-4 py-3">
                   <p className="text-xs text-muted-foreground">Área impressa</p>
@@ -182,9 +200,45 @@ export default function RelatoriosPage() {
                 </div>
               )}
 
+              {r.paperRanking && r.paperRanking.length > 0 && (
+                <div className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4 space-y-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                      Ranking de Consumo de Papel (Qual papel gastou mais)
+                    </p>
+                    <p className="text-xs text-amber-700">
+                      Ordenado pelo total de folhas físicas impressas no mês
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {r.paperRanking.map((p, idx) => (
+                      <div key={p.media} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-gray-900">
+                            {idx + 1}º {p.media}{" "}
+                            <span className="text-muted-foreground font-normal">
+                              ({p.jobs} {p.jobs === 1 ? "job" : "jobs"})
+                            </span>
+                          </span>
+                          <span className="font-bold tabular-nums text-gray-900">
+                            {p.sheets.toLocaleString("pt-BR")} fls ({p.sharePct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-amber-100 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-amber-500"
+                            style={{ width: `${Math.min(100, p.sharePct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                  Área por tipo de mídia (m²)
+                  Consumo por tipo de mídia
                 </p>
                 {r.byMedia.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
@@ -196,6 +250,7 @@ export default function RelatoriosPage() {
                       <tr className="text-left text-muted-foreground border-b border-gray-100">
                         <th className="py-2">Mídia</th>
                         <th className="py-2 text-right">Jobs</th>
+                        <th className="py-2 text-right">Folhas</th>
                         <th className="py-2 text-right">m²</th>
                       </tr>
                     </thead>
@@ -204,6 +259,9 @@ export default function RelatoriosPage() {
                         <tr key={m.media} className="border-b border-gray-50">
                           <td className="py-2 font-medium text-gray-800">{m.media}</td>
                           <td className="py-2 text-right text-muted-foreground">{m.jobs}</td>
+                          <td className="py-2 text-right tabular-nums">
+                            {(m.sheets ?? 0).toLocaleString("pt-BR")}
+                          </td>
                           <td className="py-2 text-right tabular-nums">
                             {m.m2.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}
                           </td>

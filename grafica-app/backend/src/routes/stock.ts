@@ -1,9 +1,9 @@
 import * as XLSX from 'xlsx';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, and, desc } from 'drizzle-orm';
 import { stockItems, stockTransactions, notifications, users, machineItems, bobinas, garrafas, cartuchos, tintaLotes, machines } from '../db/schema.js';
-import { db } from '../db/index.js';
+import { db, runInTransaction } from '../db/index.js';
 import { newId } from '../lib/ids.js';
 import { sendToRecipients } from '../lib/whatsapp.js';
 import { getSetting } from '../lib/settings.js';
@@ -942,51 +942,104 @@ export async function stockRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Only managers can adjust stock' });
     }
     const userId = request.userId as string;
-    const item = await db.select().from(stockItems).where(eq(stockItems.id, itemId)).get();
-    if (!item) return reply.code(404).send({ error: 'Item not found' });
+    const txResult = await runInTransaction(async (txDb) => {
+      const item = await txDb.select().from(stockItems).where(eq(stockItems.id, itemId)).get();
+      if (!item) return null;
 
-    let newQty = item.currentQuantity;
-    if (type === 'IN') newQty = item.currentQuantity + quantity;
-    else if (type === 'OUT') newQty = Math.max(0, item.currentQuantity - quantity);
-    else newQty = quantity;
+      let newQty = item.currentQuantity;
+      if (type === 'IN') newQty = item.currentQuantity + quantity;
+      else if (type === 'OUT') newQty = Math.max(0, item.currentQuantity - quantity);
+      else newQty = quantity;
 
-    const status = computeStatus(newQty, item.minQuantity);
-    await db.update(stockItems).set({ currentQuantity: newQty, status }).where(eq(stockItems.id, itemId));
+      const status = computeStatus(newQty, item.minQuantity);
+      await txDb.update(stockItems).set({ currentQuantity: newQty, status }).where(eq(stockItems.id, itemId));
 
-    const actor = await db.select().from(users).where(eq(users.id, userId)).get();
+      const actor = await txDb.select().from(users).where(eq(users.id, userId)).get();
 
-    const tx = {
-      id: newId(),
-      itemId,
-      type,
-      quantity,
-      reason,
-      userId,
-      userName: actor?.name ?? 'Desconhecido',
-    };
-    await db.insert(stockTransactions).values(tx);
+      const tx = {
+        id: newId(),
+        itemId,
+        type,
+        quantity,
+        reason,
+        source: 'manual',
+        sourceRef: null,
+        userId,
+        userName: actor?.name ?? 'Desconhecido',
+      };
+      await txDb.insert(stockTransactions).values(tx);
+      return { item, newQty, status, tx, actorName: actor?.name };
+    });
 
-    if (status === 'LOW_STOCK' || status === 'OUT_OF_STOCK') {
-      await dispatchStockAlert({ item, newQty, status, actorId: userId, io: app.io });
+    if (!txResult) return reply.code(404).send({ error: 'Item not found' });
+
+    if (txResult.status === 'LOW_STOCK' || txResult.status === 'OUT_OF_STOCK') {
+      await dispatchStockAlert({
+        item: txResult.item,
+        newQty: txResult.newQty,
+        status: txResult.status,
+        actorId: userId,
+        io: app.io,
+      });
     }
 
-    app.io.to('estoque').emit('stock:updated', { itemId, newQty, status, type, actor: actor?.name });
+    app.io.to('estoque').emit('stock:updated', {
+      itemId,
+      newQty: txResult.newQty,
+      status: txResult.status,
+      type,
+      actor: txResult.actorName,
+    });
 
-    return reply.code(201).send({ transaction: tx, newQty, status });
+    return reply.code(201).send({
+      transaction: txResult.tx,
+      newQty: txResult.newQty,
+      status: txResult.status,
+    });
   });
 
   app.get('/api/stock-transactions', {
     schema: {
       tags: ['Estoque'],
       summary: 'Listar transações',
-      description: 'Lista todas as transações de estoque (entradas, saídas e ajustes).',
+      description: 'Lista transações de estoque (entradas, saídas e ajustes) com filtros opcionais.',
+      querystring: {
+        type: 'object',
+        properties: {
+          itemId: { type: 'string' },
+          type: { type: 'string', enum: [...TransactionTypes] },
+          source: { type: 'string' },
+          limit: { type: 'number', minimum: 1, maximum: 500 },
+        },
+      },
       response: {
         200: { type: 'array', items: transactionResponseSchema },
       },
     },
     preHandler: [authenticate],
-  }, async () => {
-    return db.select().from(stockTransactions).all();
+  }, async (request) => {
+    const query = (request.query ?? {}) as {
+      itemId?: string;
+      type?: (typeof TransactionTypes)[number];
+      source?: string;
+      limit?: number;
+    };
+    const conditions = [];
+    if (query.itemId) conditions.push(eq(stockTransactions.itemId, query.itemId));
+    if (query.type) conditions.push(eq(stockTransactions.type, query.type));
+    if (query.source) conditions.push(eq(stockTransactions.source, query.source));
+
+    const where = conditions.length > 0 ? and(...conditions) : undefined;
+    const baseQuery = db
+      .select()
+      .from(stockTransactions)
+      .where(where)
+      .orderBy(desc(stockTransactions.createdAt));
+
+    if (query.limit && Number.isInteger(query.limit) && query.limit > 0) {
+      return baseQuery.limit(Math.min(query.limit, 500)).all();
+    }
+    return baseQuery.all();
   });
 
   // ============================================================

@@ -97,10 +97,11 @@ export async function reportRoutes(app: FastifyInstance) {
       inkOptimizerMl: sumPrecise(rows.map(r => r.inkOptimizerMl ?? 0)),
     };
 
-    // Totais Konica (páginas/folhas) - usando big.js para precisão
+    // Totais Konica (páginas/folhas/cópias) - usando big.js para precisão
     const konicaTotals = {
       totalPages: sumPrecise(rows.map(r => r.pages ?? 0)),
       totalSheets: sumPrecise(rows.map(r => r.sheets ?? 0)),
+      totalCopies: sumPrecise(rows.map(r => r.copies ?? 0)),
     };
 
     // Totais Mimaki (tinta cc + comprimento metros) - usando big.js para precisão
@@ -137,14 +138,28 @@ export async function reportRoutes(app: FastifyInstance) {
       byMedia.set(key, entry);
     }
 
-    // Converter byMedia para array com valores precisos
-    const byMediaArray = [...byMedia.entries()].map(([media, v]) => ({
-      media,
-      m2: sumPrecise([v.m2]),
-      sheets: sumPrecise([v.sheets]),
-      jobs: v.jobs,
-      lengthMeters: sumPrecise([v.lengthMeters]),
-    }));
+    // Converter byMedia para array com valores precisos (ordenado do maior consumo para o menor)
+    const byMediaArray = [...byMedia.entries()]
+      .map(([media, v]) => ({
+        media,
+        m2: sumPrecise([v.m2]),
+        sheets: sumPrecise([v.sheets]),
+        jobs: v.jobs,
+        lengthMeters: sumPrecise([v.lengthMeters]),
+      }))
+      .sort((a, b) => (b.sheets - a.sheets) || (b.m2 - a.m2) || (b.lengthMeters - a.lengthMeters));
+
+    const totalSheetsForRank = konicaTotals.totalSheets > 0 ? konicaTotals.totalSheets : 0;
+    const paperRanking = byMediaArray
+      .filter((entry) => entry.sheets > 0)
+      .map((entry) => ({
+        media: entry.media,
+        sheets: entry.sheets,
+        jobs: entry.jobs,
+        sharePct: totalSheetsForRank > 0
+          ? Math.round((entry.sheets / totalSheetsForRank) * 1000) / 10
+          : 0,
+      }));
 
     // Log de consumo analítico de tintas desacoplado (ADR-057 / BR-057)
     const startDate = new Date(start);
@@ -187,6 +202,7 @@ export async function reportRoutes(app: FastifyInstance) {
       isMimaki,
       totals,
       konicaTotals,
+      paperRanking,
       mimakiTotals,
       inkConsumptionLogs,
       byMedia: byMediaArray,
